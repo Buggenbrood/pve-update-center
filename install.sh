@@ -8,7 +8,11 @@ die() { echo "$*" >&2; exit 1; }
 [[ -d /run/systemd/system && -f /etc/debian_version ]] || die "Debian 12 oder neuer mit systemd erforderlich."
 src=$(cd "$(dirname "$0")" && pwd)
 cd "$src"
-revision=$(git rev-parse --short HEAD)
+if [[ -f REVISION ]]; then
+    revision=$(cat REVISION)
+else
+    revision=$(git rev-parse --short HEAD)
+fi
 cfg=/etc/pve-update-center
 envfile=/etc/pve-update-center.env
 app=/opt/pve-update-center
@@ -34,11 +38,16 @@ for addr in "${ips[@]}"; do
     echo "  $addr"
     if [[ $addr == "$old" ]]; then default=$old; fi
 done
-read -rp "IPv4-Adresse für das Dashboard [$default]: " addr
-addr=${addr:-$default}
+if [[ ${1:-} == --from-pve ]]; then
+    addr=$default
+    answer=j
+else
+    read -rp "IPv4-Adresse für das Dashboard [$default]: " addr
+    addr=${addr:-$default}
+    read -rp "Installation bzw. Aktualisierung auf $addr fortsetzen? [J/n] " answer
+fi
 [[ " ${ips[*]} " == *" $addr "* && $addr =~ ^[0-9.]+$ ]] || die "Bitte eine angezeigte Adresse wählen."
 echo "Dashboard https://$addr:8787/ · Nur im vertrauenswürdigen Netz erreichbar machen."
-read -rp "Installation bzw. Aktualisierung fortsetzen? [J/n] " answer
 [[ $answer == "" || $answer =~ ^[jJyY]$ ]] || exit 0
 
 umask 077

@@ -2,7 +2,24 @@
 
 Das Dashboard läuft in einem eigenen unprivilegierten Debian-LXC (Debian 12 oder neuer, systemd). Es erreicht die Zielcontainer direkt über SSH, auch über Knotengrenzen hinweg. Kein Dienst auf dem Proxmox-Host, kein Proxmox-API-Token und kein Nesting erforderlich.
 
-## Geführte Installation und Updates
+## Neuer LXC direkt aus der Proxmox-Shell
+
+Auf dem gewünschten PVE-Knoten als root unter **Shell** einfügen. Dieser Aufruf legt einen **neuen** Container an. Für Updates eines bestehenden Containers den nächsten Abschnitt verwenden.
+
+```bash
+(set -e; command -v git >/dev/null || { apt-get update && apt-get install -y git ca-certificates; }; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/create-lxc.sh")
+```
+
+Der Aufruf installiert Git und CA-Zertifikate auf dem Host, falls Git fehlt. Bei GitHub den Benutzernamen und als Passwort ein Token mit lesendem Zugriff auf den Inhalt des privaten Repositorys eingeben. Der temporäre Checkout von main wird beim Beenden entfernt. Der Installer überträgt nur die Programm- und Installationsdateien, keine Git-Konfiguration.
+
+- Freie CT-ID, Hostname, aktive Speicher für Container und Templates sowie Linux-Bridge auswählen.
+- DHCP mit fester Zuordnung oder freie statische IPv4-Adresse mit Präfix und Gateway wählen. Host und Container benötigen Internetzugang und funktionierendes DNS.
+- Übersicht prüfen und mit **j** bestätigen. Der Assistent lädt bei Bedarf das Debian-12-Standardtemplate für amd64, erstellt den unprivilegierten LXC mit Autostart, 1 CPU-Kern, 1 GiB RAM, 512 MiB Swap und 8 GiB Speicher und startet die Installation darin.
+- Am Ende URL, Benutzer, Passwort und Zertifikatsfingerabdruck sichern. HTTPS-Port 8787 auf das Verwaltungsnetz beschränken. Für die Anbindung der Dienste siehe [Zielcontainer verbinden](#zielcontainer-verbinden).
+
+Zur Administration auf dem Host `pct enter CTID` verwenden. Der Assistent setzt kein Root-Passwort und benötigt keinen eingehenden SSH-Zugang zum Management-LXC. Bei einem Fehler bleibt ein bereits erstellter Container erhalten. Nach Behebung der Ursache im Container `bash /root/pve-update-setup/install.sh` ausführen, sofern alle Dateien übertragen wurden. Andernfalls den folgenden Aufruf im Container nutzen. Den Host-Assistenten nur für neue Container verwenden.
+
+## Installation und Updates im bestehenden Management-LXC
 
 In der Proxmox-Konsole **im eigenen Management-LXC** als root diesen Aufruf einfügen. Empfohlen wird ein frischer Debian-12- oder Debian-13-Container mit fester IPv4-Adresse, systemd und Internetzugang. Port 8787 muss frei oder bereits vom Update-Center belegt sein.
 
