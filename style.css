@@ -22,3 +22,12 @@ button:hover,.primary:hover{background:#00514d}
 button:disabled{opacity:.5}
 input,textarea{display:block;width:100%;padding:12px;border:1px solid #acbcc9;border-radius:8px;margin:6px 0 20px;font-size:16px}
 pre{white-space:pre-wrap;background:#112437;color:#daeee8;padding:22px;border-radius:12px}
+nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav button{background:transparent;color:#006e69;border:1px solid #acbcc9}
+nav button:hover{background:#e2eeef}
+.login{max-width:420px;margin:10vh auto}
+.login article{padding:clamp(20px,5vw,36px);box-shadow:0 12px 40px #1835530c}
+.brand{font-weight:650;color:#006e69}
+.login h1{margin:18px 0 24px}
+.login button{width:100%;padding:14px}
+.login [role=alert]{padding:12px;background:#ffe5de;color:#9e361c;border-radius:8px}

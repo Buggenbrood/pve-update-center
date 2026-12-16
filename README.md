@@ -38,6 +38,10 @@ Den Zugriff auf TCP 8787 per Firewall auf das eigene Verwaltungsnetz beschränke
 
 **Updates** erfolgen über denselben Aufruf. Vorher laufende Aufträge abschließen lassen, da der Dienst neu startet. Die Datenbank, Zugangsdaten und SSH-Schlüssel bleiben erhalten. Bei einer geänderten IP-Adresse oder weniger als 30 Tagen Restlaufzeit ersetzt der Installer das Zertifikat. Den Aufruf vor Ablauf des ein Jahr gültigen Zertifikats erneut ausführen. Beim Wechsel von einer bisherigen Installation mit SSH-Tunnel erfolgt der Zugriff anschließend direkt per HTTPS.
 
+## Anmeldung
+
+Die Startseite zeigt das Anmeldeformular. Benutzername ist **admin**, das bisherige Passwort bleibt bei Updates erhalten. Das Dashboard benötigt Cookies. Eine Sitzung endet nach acht Stunden, beim Abmelden oder bei einem Neustart des Dienstes. Über **Abmelden** wird die aktuelle Sitzung auch auf dem Server beendet.
+
 ## Zielcontainer verbinden
 
 Im Ziel-LXC muss ein SSH-Server erreichbar sein. Den öffentlichen Schlüssel aus der Ausgabe von id_ed25519.pub im Ziel als eigene Zeile in ~/.ssh/authorized_keys des vorgesehenen Benutzers hinterlegen. Nur die benötigten Rechte vergeben. Für Paketupdates eignet sich ein dedizierter Benutzer mit sudo-Recht für ein festes, root-eigenes Update-Skript. Das Dashboard kann beliebige Befehle mit den Rechten dieses SSH-Kontos ausführen.

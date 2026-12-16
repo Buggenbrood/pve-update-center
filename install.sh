@@ -92,11 +92,11 @@ systemctl restart "$unit"
 echo "[4/4] HTTPS prüfen"
 url="https://$addr:8787/"
 for attempt in {1..15}; do
-    code=$(curl --noproxy '*' --cacert "$cfg/https.crt" --max-time 3 -so /dev/null -w '%{http_code}' "$url" || true)
-    if [[ $code == 401 ]]; then break; fi
+    result=$(curl --noproxy '*' --cacert "$cfg/https.crt" --max-time 3 -fs "$url" || true)
+    if [[ $result == *'action="/login"'* ]]; then break; fi
     sleep 1
 done
-[[ $code == 401 ]] || die "HTTPS-Prüfung fehlgeschlagen. Siehe journalctl -u pve-update-center"
+[[ $result == *'action="/login"'* ]] || die "HTTPS-Prüfung fehlgeschlagen. Siehe journalctl -u pve-update-center"
 echo "Fertig · $url · Benutzer admin"
 if [[ -n ${password:-} ]]; then echo "Passwort: $password"; else echo "Bisheriges Passwort bleibt gültig."; fi
 echo "Zertifikat im Browser vor der Anmeldung prüfen:"

@@ -1,4 +1,4 @@
-import base64
+from http.cookies import CookieError, SimpleCookie
 import os
 import re
 import secrets
@@ -247,7 +247,7 @@ def page(db, path):
     return f"""<!doctype html><html lang=de><meta charset=utf-8>
     <meta name=viewport content="width=device-width, initial-scale=1">{refresh}
     <title>PVE Update-Center</title><style>{STYLE}</style>
-    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> &nbsp; / &nbsp; Dashboard</nav>{body}</html>"""
+    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> <form method="post" action="/logout"><input type="hidden" name="token" value="{TOKEN}"><button>Abmelden</button></form></nav>{body}</html>"""
 
 
 STYLE = Path(__file__).with_name("style.css").read_text()
@@ -265,40 +265,104 @@ class Server(ThreadingHTTPServer):
         return sock, addr
 
 
+SESSION_SECONDS = 8 * 3600
+sessions = {}
+session_lock = threading.Lock()
+cookie_name = "pve_session" if HOST == "127.0.0.1" else "__Host-pve_session"
+
+
+def login_page(error=False):
+    message = '<p role="alert">Benutzername oder Passwort ist falsch.</p>' if error else ""
+    return f"""<!doctype html><html lang="de"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Anmelden · PVE Update-Center</title><style>{STYLE}</style>
+    <main class="login"><article><div class="brand">▦ &nbsp; PVE Update-Center</div>
+    <h1>Anmelden</h1>{message}
+    <form method="post" action="/login">
+    <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
+    <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+    <button>Anmelden</button></form></article></main></html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
+    def html(self, content, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
+        self.end_headers()
+        self.wfile.write(content.encode())
+
+    def redirect(self, sid=None):
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Cache-Control", "no-store")
+        if sid is not None:
+            secure = "; Secure" if HOST != "127.0.0.1" else ""
+            self.send_header("Set-Cookie", f"{cookie_name}={sid}; Path=/; HttpOnly; SameSite=Strict"
+                             f"; Max-Age={SESSION_SECONDS if sid else 0}{secure}")
+        self.end_headers()
+
     def handle_request(self, post=False):
         if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
             return self.send_error(403)
-        if not secrets.compare_digest(self.headers.get("Authorization", "").encode(), AUTH):
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="PVE"')
-            self.end_headers()
-            return
-        db = connect()
+        if post and self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+            return self.send_error(403)
+        cookies = SimpleCookie()
         try:
-            if post:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return self.send_error(400)
+        sid = cookies[cookie_name].value if cookie_name in cookies else ""
+        with session_lock:
+            now = time.monotonic()
+            for key, expiry in list(sessions.items()):
+                if expiry <= now:
+                    del sessions[key]
+            authenticated = sid in sessions
+
+        if post:
+            try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 65536 or self.path != "/":
+                if not 0 < size <= 65536:
                     return self.send_error(400)
                 fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=12)
                 form = {k: v[0] for k, v in fields.items()}
-                if form.get("token") != TOKEN:
-                    return self.send_error(403)
+            except ValueError:
+                return self.send_error(400)
+            if self.path == "/login":
+                if form.get("username") != "admin" or not secrets.compare_digest(
+                        form.get("password", "").encode(), PASSWORD):
+                    time.sleep(0.5)
+                    return self.html(login_page(True), 403)
+                new_sid = secrets.token_urlsafe(32)
+                with session_lock:
+                    sessions.pop(sid, None)
+                    if len(sessions) >= 128:
+                        del sessions[next(iter(sessions))]
+                    sessions[new_sid] = time.monotonic() + SESSION_SECONDS
+                return self.redirect(new_sid)
+            if not authenticated or form.get("token") != TOKEN:
+                return self.send_error(403)
+            if self.path == "/logout":
+                with session_lock:
+                    sessions.pop(sid, None)
+                return self.redirect("")
+            if self.path != "/":
+                return self.send_error(404)
+        elif not authenticated:
+            return self.html(login_page()) if self.path == "/" else self.redirect()
+
+        db = connect()
+        try:
+            if post:
                 change(db, form)
-                self.send_response(303)
-                self.send_header("Location", "/")
-                self.end_headers()
-                return
+                return self.redirect()
             content = page(db, self.path)
             if content is None:
                 return self.send_error(404)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
-            self.end_headers()
-            self.wfile.write(content.encode())
+            return self.html(content)
         except sqlite3.IntegrityError:
             self.send_error(409, "Name vergeben oder Lauf bereits geplant")
         except (ValueError, KeyError, OverflowError):
@@ -318,7 +382,7 @@ if __name__ == "__main__":
     password = os.environ.pop("CENTER_PASSWORD")
     if len(password) < 16:
         raise SystemExit("Mindestens 16 Zeichen erforderlich")
-    AUTH = b"Basic " + base64.b64encode(("admin:" + password).encode())
+    PASSWORD = password.encode()
     server = Server((HOST, PORT), Handler)
     if HOST != "127.0.0.1":
         server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

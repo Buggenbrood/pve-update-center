@@ -52,25 +52,41 @@ class CenterTest(unittest.TestCase):
     def test_http(self):
         import io
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as tmp, patch.object(c, "DB", Path(tmp)/"db"), patch.object(c, "AUTH", b"Basic abc", create=True):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c, "DB", Path(tmp)/"db"), patch.object(c, "PASSWORD", b"abc", create=True):
             db = c.connect()
             c.initialize(db)
             db.close()
-            def request(method="GET", auth=True, body=""):
+            def request(method="GET", path="/", body="", cookie=""):
                 class Connection:
                     output = io.BytesIO()
                     sendall = output.write
 
                     def makefile(self, *args):
-                        headers = "Authorization: Basic abc\r\n" if auth else ""
-                        return io.BytesIO((f"{method} / HTTP/1.0\r\nHost: localhost:8787\r\n{headers}Content-Length: {len(body)}\r\n\r\n"+body).encode())
+                        headers = f"Cookie: {cookie}\r\n"
+                        return io.BytesIO((f"{method} {path} HTTP/1.0\r\nHost: localhost:8787\r\n{headers}Content-Length: {len(body)}\r\n\r\n"+body).encode())
                 c.Handler(Connection(), ("local", 0), None)
                 return Connection.output.getvalue()
-            self.assertIn(b"401 Unauthorized", request(auth=False))
+            start = request()
+            self.assertIn(b'action="/login"', start)
+            self.assertNotIn(b"WWW-Authenticate", start)
+            self.assertIn(b"303 See Other", request(path="/logs/1"))
+            wrong = request("POST", "/login", "username=admin&password=no")
+            self.assertIn(b"403 Forbidden", wrong)
+            self.assertNotIn(b"Set-Cookie", wrong)
+            login = request("POST", "/login", "username=admin&password=abc")
+            self.assertIn(b"HttpOnly; SameSite=Strict", login)
+            cookie = login.split(b"Set-Cookie: ")[1].split(b";")[0].decode()
             fields = "action=add&name=Example&ct=123&target=updates@web.lan&port=22&command=true&hours=0"
+            self.assertIn(b"403 Forbidden", request("POST", body=fields, cookie=cookie))
+            fields += "&token=" + c.TOKEN
             self.assertIn(b"403 Forbidden", request("POST", body=fields))
-            self.assertIn(b"303 See Other", request("POST", body=fields+"&token="+c.TOKEN))
-            self.assertIn(b"Example", request())
+            self.assertIn(b"303 See Other", request("POST", body=fields, cookie=cookie))
+            self.assertIn(b"Example", request(cookie=cookie))
+            logout = request("POST", "/logout", "token="+c.TOKEN, cookie)
+            self.assertIn(b"Max-Age=0", logout)
+            self.assertNotIn(b"Example", request(cookie=cookie))
+            c.sessions["expired"] = 0
+            self.assertIn(b'Anmelden', request(cookie=c.cookie_name+"=expired"))
 
     def test_target_snapshot(self):
         for target in ("-oProxyCommand=x", "user@host;ls", "user@host extra"):
