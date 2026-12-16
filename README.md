@@ -56,6 +56,8 @@ Die Startseite zeigt das Anmeldeformular. Benutzername ist **admin**, das bisher
 
 ## Zielcontainer verbinden
 
+Im angemeldeten Update-Center öffnet **Anleitung** die Schritt-für-Schritt-Hilfe unter `/anleitung`. Über **Dienst hinzufügen** oder **Bearbeiten** lässt sie sich in einem neuen Tab öffnen. Sie enthält ein Debian-Beispiel, die Einrichtung beider SSH-Schlüssel, einen Verbindungstest und Hilfe zu typischen Fehlermeldungen.
+
 Im Ziel-LXC muss ein SSH-Server erreichbar sein. Den öffentlichen Schlüssel aus der Ausgabe von id_ed25519.pub im Ziel als eigene Zeile in ~/.ssh/authorized_keys des vorgesehenen Benutzers hinterlegen. Nur die benötigten Rechte vergeben. Für Paketupdates eignet sich ein dedizierter Benutzer mit sudo-Recht für ein festes, root-eigenes Update-Skript. Das Dashboard kann beliebige Befehle mit den Rechten dieses SSH-Kontos ausführen.
 
 Über die vertrauenswürdige Konsole des Ziel-LXC dessen öffentlichen Hostschlüssel auslesen.

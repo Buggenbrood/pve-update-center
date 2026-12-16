@@ -31,3 +31,12 @@ nav button:hover{background:#e2eeef}
 .login h1{margin:18px 0 24px}
 .login button{width:100%;padding:14px}
 .login [role=alert]{padding:12px;background:#ffe5de;color:#9e361c;border-radius:8px}
+.guide strong{display:inline}
+.guide article{padding:clamp(16px,4vw,30px)}
+.guide h2{margin-top:14px}
+.guide dl{display:grid;grid-template-columns:40% 1fr;gap:8px 20px;margin:20px 0}
+.guide dt{color:#52687d}
+.guide dd{margin:0;font-weight:600}
+.guide summary{cursor:pointer;color:#006e69;font-weight:600;padding:12px 0}
+.guide details{border-top:1px solid #edf1f4}
+.guide pre{font-size:14px;line-height:1.7;overflow-wrap:anywhere}

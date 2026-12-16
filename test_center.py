@@ -66,6 +66,7 @@ class CenterTest(unittest.TestCase):
                         return io.BytesIO((f"{method} {path} HTTP/1.0\r\nHost: localhost:8787\r\n{headers}Content-Length: {len(body)}\r\n\r\n"+body).encode())
                 c.Handler(Connection(), ("local", 0), None)
                 return Connection.output.getvalue()
+            self.assertIn(b"303 See Other", request(path="/anleitung"))
             start = request()
             self.assertIn(b'action="/login"', start)
             self.assertNotIn(b"WWW-Authenticate", start)
@@ -76,6 +77,7 @@ class CenterTest(unittest.TestCase):
             login = request("POST", "/login", "username=admin&password=abc")
             self.assertIn(b"HttpOnly; SameSite=Strict", login)
             cookie = login.split(b"Set-Cookie: ")[1].split(b";")[0].decode()
+            self.assertIn(b"Ziel-LXC", request(path="/anleitung", cookie=cookie))
             fields = "action=add&name=Example&ct=123&target=updates@web.lan&port=22&command=true&hours=0"
             self.assertIn(b"403 Forbidden", request("POST", body=fields, cookie=cookie))
             fields += "&token=" + c.TOKEN
@@ -106,3 +108,17 @@ class CenterTest(unittest.TestCase):
         args = c.ssh_args(c.claim(self.db))
         self.assertIn("-oStrictHostKeyChecking=yes", args)
         self.assertEqual(args[-4:], ["22", "--", "updates@web.lan", "echo foo"])
+
+    def test_guide(self):
+        from unittest.mock import patch
+        for path in ("/", "/new", "/edit/1"):
+            self.assertIn('href="/anleitung"', c.page(self.db, path))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c, "PUBLIC_KEY", Path(tmp)/"id_ed25519.pub"):
+            self.assertIn("cat /etc/pve-update-center/id_ed25519.pub", c.guide())
+            c.PUBLIC_KEY.write_text("ssh-ed25519 AAAAtest example<script>")
+            html = c.page(self.db, "/anleitung")
+            self.assertIn("ssh-ed25519 AAAAtest", html)
+            self.assertNotIn("<script>", html)
+            self.assertIn("id &amp;&amp; hostname", html)
+            self.assertIn("known_hosts", html)
+            self.assertIn('href="/new"', html)

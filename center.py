@@ -182,7 +182,8 @@ def form_start(action, sid=""):
 
 def editor(s=None):
     data = s or dict(id="", name="", ct="", target="", port=22, command="", hours=0)
-    return form_start("edit" if s else "add", data["id"]) + f"""
+    help_link = '<p><a href="/anleitung" target="_blank" rel="noopener">LXC verbinden – Anleitung in neuem Tab öffnen ↗</a></p>'
+    return help_link + form_start("edit" if s else "add", data["id"]) + f"""
     <label>Dienstname<input name=name required maxlength=80 value="{escape(data['name'])}"></label>
     <label>Container-ID<input name=ct type=number min=100 max=999999999 required
     value="{data['ct']}" {'readonly' if s else ''}></label>
@@ -206,7 +207,7 @@ def dashboard(db):
     html = f"""<header><h1>Dienste <small>{len(rows)}</small></h1>
     <a class=primary href="/new">+ Dienst hinzufügen</a></header>"""
     if not rows:
-        return html + "<article>Noch keine Dienste eingerichtet. Lege deinen ersten LXC-Dienst an.</article>"
+        return html + "<article>Noch keine Dienste eingerichtet. <a href='/anleitung'>Ersten LXC verbinden →</a></article>"
     for s in rows:
         sid = s["id"]
         status = s["status"] or "Noch kein Lauf"
@@ -271,9 +272,93 @@ def request_update(action):
             raise OSError
 
 
+PUBLIC_KEY = Path("/etc/pve-update-center/id_ed25519.pub")
+
+
+def guide():
+    try:
+        parts = PUBLIC_KEY.read_text().split()
+    except (OSError, UnicodeError):
+        parts = []
+    key = "cat /etc/pve-update-center/id_ed25519.pub"
+    hint = "Führe diesen Befehl als root im Management-LXC aus und kopiere die Ausgabe."
+    if len(parts) >= 2 and parts[0] == "ssh-ed25519" and re.fullmatch(r"[A-Za-z0-9+/]+=*", parts[1]):
+        key = " ".join(parts[:2])
+        hint = "Kopiere den öffentlichen Schlüssel deines Update-Centers."
+    return f"""<main class="guide">
+    <h1>LXC-Container hinzufügen</h1>
+    <p>Du verbindest einen laufenden Container als Dienst. Öffne in Proxmox je eine
+    Konsole für den Management-LXC mit dem Update-Center und für den Ziel-LXC.
+    Führe die Einrichtung als root im jeweils angegebenen Container aus.</p>
+    <p>Das Beispiel nutzt Debian, CT 101 und die Adresse <code>192.168.1.101</code>.
+    Ersetze die Beispielwerte durch deine eigenen. <strong>Das SSH-Ziel bestimmt,
+    wo Befehle laufen. Die Container-ID dient nur der Anzeige.</strong></p>
+    <article><small>1 · Ziel-LXC</small><h2>SSH und Benutzer vorbereiten</h2>
+    <p>Prüfe Hostname und IPv4-Adresse. Installiere den SSH-Server, falls er fehlt.
+    Erlaube den SSH-Zugriff vom Management-LXC auf den Zielport.</p>
+    <pre>hostname
+    ip -4 -brief address
+    apt-get update &amp;&amp; apt-get install -y openssh-server
+    systemctl enable --now ssh</pre>
+    <p>Lege für dieses Beispiel einen eigenen Benutzer an. Falls du bereits ein
+    passendes Konto hast, überspringe diesen Befehl und passe Benutzername,
+    Gruppe und Home-Verzeichnis in den nächsten Schritten an.</p>
+    <pre>adduser --disabled-password --gecos "" updates</pre></article>
+    <article><small>2 · Management-LXC → Ziel-LXC</small><h2>Anmeldung per Schlüssel erlauben</h2>
+    <p>{hint} Die Zeile beginnt mit <code>ssh-ed25519</code>.
+    Der private Schlüssel bleibt im Management-LXC.</p>
+    <pre>{escape(key)}</pre>
+    <p>Führe diesen Block im <strong>Ziel-LXC</strong> aus. Füge bei der Abfrage die
+    kopierte Zeile ein und drücke Enter. Vorhandene Schlüssel bleiben erhalten.</p>
+    <pre>install -d -m 700 -o updates -g updates /home/updates/.ssh
+    runuser -u updates -- bash -c '
+    read -rp "Öffentlicher Schlüssel: " key
+    umask 077
+    printf "\\nrestrict %s\\n" "$key" &gt;&gt; /home/updates/.ssh/authorized_keys
+    chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
+    <article><small>3 · Ziel-LXC → Management-LXC</small><h2>Identität des Zielcontainers bestätigen</h2>
+    <p>Lies über die Proxmox-Konsole des <strong>Ziel-LXC</strong> seinen öffentlichen
+    Hostschlüssel aus. Kopiere die vollständige Ausgabe. Das ist ein anderer Schlüssel als in Schritt 2.</p>
+    <pre>cat /etc/ssh/ssh_host_ed25519_key.pub</pre>
+    <p>Führe im <strong>Management-LXC</strong> die folgenden Zeilen einzeln aus.
+    Füge bei der Abfrage den Hostschlüssel ein. Ersetze die IP durch genau die Adresse,
+    die du im Formular verwenden wirst. Für Port 2222 wäre das erste Feld
+    <code>[192.168.1.101]:2222</code>.</p>
+    <pre>read -rp "Hostschlüssel: " hostkey
+    printf '\\n%s %s\\n' '192.168.1.101' "$hostkey" &gt;&gt; /etc/pve-update-center/known_hosts</pre></article>
+    <article><small>4 · Update-Center</small><h2>Dienst eintragen</h2>
+    <p>Öffne das Formular und starte mit einem Befehl, der nur Benutzer und Hostname ausgibt.</p>
+    <dl><dt>Dienstname</dt><dd>Webserver</dd><dt>Container-ID</dt><dd>101</dd>
+    <dt>SSH-Ziel</dt><dd>updates@192.168.1.101</dd><dt>SSH-Port</dt><dd>22</dd>
+    <dt>Befehl im Container</dt><dd><code>id &amp;&amp; hostname</code></dd>
+    <dt>Intervall in Stunden</dt><dd>0 · manuell</dd></dl>
+    <a class="primary" href="/new">+ Dienst hinzufügen</a></article>
+    <article><small>5 · Dashboard</small><h2>Verbindung testen und Zeitplan aktivieren</h2>
+    <p>Wähle <strong>Speichern</strong>, dann <strong>Jetzt starten</strong>. Öffne unter
+    <strong>Protokolle</strong> den neuesten Lauf. Prüfe, ob Exit-Code 0, Benutzer
+    <code>updates</code> und der erwartete Hostname erscheinen.</p>
+    <p>Ersetze unter <strong>Bearbeiten</strong> den Testbefehl durch deinen
+    nicht interaktiven Update-Befehl. Der neue Benutzer hat keine Administratorrechte.
+    Für Systemupdates kannst du gezielt ein festes, root-eigenes Update-Skript über
+    sudo freigeben. Teste den echten Befehl zunächst manuell und prüfe das Protokoll.
+    Mit <strong>24</strong> startet der erste automatische Lauf 24 Stunden nach dem Speichern.</p></article>
+    <article><h2>Wenn der Test fehlschlägt</h2>
+    <details><summary>Permission denied (publickey)</summary><p>Prüfe Benutzername,
+    Dateirechte und den öffentlichen Schlüssel in authorized_keys aus Schritt 2.</p></details>
+    <details><summary>Host key verification failed</summary><p>Vergleiche Adresse,
+    Port und Hostschlüssel mit Schritt 3. Prüfe einen geänderten Schlüssel zuerst
+    über die Proxmox-Konsole des Zielcontainers.</p></details>
+    <details><summary>Connection refused oder Zeitüberschreitung</summary><p>Prüfe,
+    ob der Ziel-LXC läuft, die Adresse stimmt und der SSH-Port erreichbar ist.
+    Im Ziel-LXC zeigt <code>systemctl status ssh</code> den Dienststatus.</p></details>
+    </article></main>"""
+
+
 def page(db, path):
     if path == "/":
         body = dashboard(db)
+    elif path == "/anleitung":
+        body = guide()
     elif path == "/system":
         body = system_page()
     elif path == "/new":
@@ -308,7 +393,7 @@ def page(db, path):
     return f"""<!doctype html><html lang=de><meta charset=utf-8>
     <meta name=viewport content="width=device-width, initial-scale=1">{refresh}
     <title>PVE Update-Center</title><style>{STYLE}</style>
-    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> <a href="/system">System</a> <form method="post" action="/logout"><input type="hidden" name="token" value="{TOKEN}"><button>Abmelden</button></form></nav>{body}</html>"""
+    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> <a href="/anleitung">Anleitung</a> <a href="/system">System</a> <form method="post" action="/logout"><input type="hidden" name="token" value="{TOKEN}"><button>Abmelden</button></form></nav>{body}</html>"""
 
 
 STYLE = Path(__file__).with_name("style.css").read_text()
