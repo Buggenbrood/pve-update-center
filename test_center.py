@@ -133,3 +133,19 @@ class CenterTest(unittest.TestCase):
         subprocess.run(["sh", "-n"], input=c.APT_SETUP, text=True, check=True)
         for part in (c.APT_SETUP, c.APT_SETUP.split("<<'SCRIPT'")[1].split("\nSCRIPT")[0]):
             subprocess.run(["sh", "-n"], input=part.split("\n", 1)[1], text=True, check=True)
+
+    def test_interactive_guide(self):
+        import base64
+        import hashlib
+        import re
+        page = c.page(self.db, "/anleitung")
+        steps = re.findall(r'<article class="(target|management)"[^>]*><small>(.*?)</small>', page)
+        self.assertEqual(len(steps), 8)
+        for number, (kind, label) in enumerate(steps, 1):
+            name = "Ziel-LXC" if kind == "target" else "Management-LXC"
+            self.assertTrue(label.startswith(f"{number} · {name}"))
+            self.assertEqual(label.count("LXC"), 1)
+        script = re.search(r'<script [^>]+>(.*?)</script>', page, re.S).group(1)
+        self.assertEqual(base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(), c.GUIDE_HASH)
+        self.assertIn('id="target-ip"', page)
+        self.assertIn('id="host-command"', page)

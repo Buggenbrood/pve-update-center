@@ -40,3 +40,21 @@ nav button:hover{background:#e2eeef}
 .guide summary{cursor:pointer;color:#006e69;font-weight:600;padding:12px 0}
 .guide details{border-top:1px solid #edf1f4}
 .guide pre{font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.guide .target{--accent:#a34309;--tint:#fff0dd;--edge:#db731f}
+.guide .management{--accent:#194c98;--tint:#e7f1ff;--edge:#3777c9}
+.guide .legend{display:flex;gap:10px;flex-wrap:wrap}
+.guide .legend span,.guide article small{background:var(--tint);color:var(--accent);padding:6px 12px;border-radius:10px;font:650 14px/1.5 system-ui;display:inline-block}
+.guide article[class]{border-left:5px solid var(--edge)}
+.guide .address{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+.guide .address input{margin-bottom:4px}
+.guide input[aria-invalid=true]{border:2px solid #b44120}
+#target-error{color:#943b1e;font-size:14px}
+.snippet{background:#112437;color:white;border-radius:12px;overflow:hidden;margin:12px 0;cursor:copy}
+.snippet button{display:block;margin:8px 8px 0 auto;padding:6px 12px;font-size:13px;background:#30516d}
+.snippet button:hover{background:#406786}
+.snippet pre{margin:0;padding:10px 16px 16px;border-radius:0;font-weight:400}
+.snippet:has(button:disabled){cursor:default;background:#43566a}
+.snippet:has(button:disabled) pre{background:transparent}
+.guide dd{min-width:0}
+.guide dd .snippet{margin:0}
+@media(max-width:600px){.guide dl{grid-template-columns:1fr}.guide dd{margin-bottom:8px}.guide .address{grid-template-columns:1fr}}

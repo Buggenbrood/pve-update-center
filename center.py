@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import fcntl
 import json
 import socket
@@ -305,6 +307,70 @@ runuser -u updates -- sudo -n -l /usr/local/sbin/pve-center-upgrade
 SETUP'''
 
 
+GUIDE_JS = r'''const ip = document.querySelector('#target-ip');
+const port = document.querySelector('#target-port');
+const command = document.querySelector('#host-command');
+const template = command.textContent;
+const error = document.querySelector('#target-error');
+const pending = new WeakMap();
+
+for (const block of document.querySelectorAll('.guide pre')) {
+  const box = document.createElement('div');
+  box.className = 'snippet';
+  block.before(box);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Kopieren';
+  button.setAttribute('aria-live', 'polite');
+  box.append(button, block);
+  box.addEventListener('click', async event => {
+    if (button.disabled || (event.target !== button && !getSelection().isCollapsed)) return;
+    const value = block.textContent;
+    clearTimeout(pending.get(button));
+    try {
+      await navigator.clipboard.writeText(value);
+      if (value !== block.textContent) return;
+      button.textContent = '✓ Kopiert';
+    } catch {
+      const selection = getSelection();
+      selection.selectAllChildren(block);
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch {}
+      if (copied) selection.removeAllRanges();
+      button.textContent = copied ? '✓ Kopiert' : 'Markiert · Strg/Cmd + C';
+    }
+    pending.set(button, setTimeout(() => button.textContent = 'Kopieren', 2200));
+  });
+}
+
+function updateTarget() {
+  const address = ip.value.trim();
+  const parts = address.split('.');
+  const validIP = parts.length === 4 &&
+    parts.every(p => /^(0|[1-9][0-9]{0,2})$/.test(p) && Number(p) <= 255);
+  const validPort = /^[1-9][0-9]{0,4}$/.test(port.value) && Number(port.value) <= 65535;
+  const valid = validIP && validPort;
+  const host = port.value === '22' ? address : '[' + address + ']:' + port.value;
+  error.textContent = !validIP ? 'Bitte die IPv4-Adresse des Ziel-LXC eingeben.' :
+    !validPort ? 'Bitte einen Port von 1 bis 65535 eingeben.' : '';
+  ip.setAttribute('aria-invalid', String(!validIP && !!address));
+  port.setAttribute('aria-invalid', String(!validPort));
+  command.textContent = valid ? template.replace('ZIELADRESSE', host) : 'Bitte zuerst die Zieladresse prüfen.';
+  document.querySelector('#ssh-target').textContent = valid ? 'updates@' + address : '–';
+  document.querySelector('#ssh-port').textContent = validPort ? port.value : '–';
+  for (const block of [command, document.querySelector('#ssh-target')]) {
+    const button = block.previousElementSibling;
+    button.disabled = !valid;
+    button.textContent = 'Kopieren';
+  }
+}
+ip.addEventListener('input', updateTarget);
+port.addEventListener('input', updateTarget);
+updateTarget();
+'''
+GUIDE_HASH = base64.b64encode(hashlib.sha256(GUIDE_JS.encode()).digest()).decode()
+
+
 def guide():
     try:
         parts = PUBLIC_KEY.read_text().split()
@@ -317,66 +383,75 @@ def guide():
         hint = "Kopiere den öffentlichen Schlüssel deines Update-Centers."
     return f"""<main class="guide">
     <h1>LXC-Container hinzufügen</h1>
-    <p>Du verbindest einen laufenden Container als Dienst. Öffne in Proxmox je eine
-    Konsole für den Management-LXC mit dem Update-Center und für den Ziel-LXC.
-    Führe die Einrichtung als root im jeweils angegebenen Container aus.</p>
-    <p>Das Beispiel nutzt Debian, CT 101 und die Adresse <code>192.168.1.101</code>.
-    Ersetze die Beispielwerte durch deine eigenen. <strong>Das SSH-Ziel bestimmt,
-    wo Befehle laufen. Die Container-ID dient nur der Anzeige.</strong></p>
-    <article><small>1 · Ziel-LXC</small><h2>SSH und Benutzer vorbereiten</h2>
-    <p>Prüfe Hostname und IPv4-Adresse. Installiere den SSH-Server, falls er fehlt.
-    Erlaube den SSH-Zugriff vom Management-LXC auf den Zielport.</p>
+    <p>Öffne in Proxmox die Konsolen beider Container als root. Die Farben zeigen,
+    wo du den jeweiligen Schritt ausführst. Klicke auf einen Codeblock, um ihn zu kopieren.</p>
+    <div class="legend"><span class="target">Ziel-LXC · Dienst</span>
+    <span class="management">Management-LXC · Update-Center</span></div>
+
+    <article class="target"><small>1 · Ziel-LXC</small><h2>SSH und Benutzer vorbereiten</h2>
+    <p>Prüfe Hostname und IPv4-Adresse. Notiere dir die Adresse für Schritt 5.</p>
     <pre>hostname
-    ip -4 -brief address
-    apt-get update &amp;&amp; apt-get install -y openssh-server
-    systemctl enable --now ssh</pre>
-    <p>Lege für dieses Beispiel einen eigenen Benutzer an. Falls du bereits ein
-    passendes Konto hast, überspringe diesen Befehl und passe Benutzername,
-    Gruppe und Home-Verzeichnis in den nächsten Schritten an.</p>
+ip -4 -brief address</pre>
+    <p>Installiere bei Bedarf den SSH-Server. Erlaube den Zugriff auf den SSH-Port aus dem Verwaltungsnetz.</p>
+    <pre>apt-get update &amp;&amp; apt-get install -y openssh-server
+systemctl enable --now ssh</pre>
+    <p>Dieses Debian-Beispiel nutzt das Konto <code>updates</code>. Lege es an, falls es noch fehlt.</p>
     <pre>adduser --disabled-password --gecos "" updates</pre></article>
-    <article><small>2 · Management-LXC → Ziel-LXC</small><h2>Anmeldung per Schlüssel erlauben</h2>
-    <p>{hint} Die Zeile beginnt mit <code>ssh-ed25519</code>.
+
+    <article class="management"><small>2 · Management-LXC</small><h2>Öffentlichen Schlüssel abrufen</h2>
+    <p>{hint} Bewahre die Zeile für Schritt 3 auf. Sie beginnt mit <code>ssh-ed25519</code>.
     Der private Schlüssel bleibt im Management-LXC.</p>
-    <pre>{escape(key)}</pre>
-    <p>Führe diesen Block im <strong>Ziel-LXC</strong> aus. Füge bei der Abfrage die
-    kopierte Zeile ein und drücke Enter. Vorhandene Schlüssel bleiben erhalten.</p>
+    <pre>{escape(key)}</pre></article>
+
+    <article class="target"><small>3 · Ziel-LXC</small><h2>Anmeldung per Schlüssel erlauben</h2>
+    <p>Führe den Block aus. Sobald die Abfrage erscheint, kopiere den öffentlichen Schlüssel
+    aus Schritt 2 erneut und füge ihn ein. Bestätige mit Enter. Vorhandene Schlüssel bleiben erhalten.</p>
     <pre>install -d -m 700 -o updates -g updates /home/updates/.ssh
-    runuser -u updates -- bash -c '
-    read -rp "Öffentlicher Schlüssel: " key
-    umask 077
-    printf "\\nrestrict %s\\n" "$key" &gt;&gt; /home/updates/.ssh/authorized_keys
-    chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
-    <article><small>3 · Ziel-LXC → Management-LXC</small><h2>Identität des Zielcontainers bestätigen</h2>
-    <p>Lies über die Proxmox-Konsole des <strong>Ziel-LXC</strong> seinen öffentlichen
-    Hostschlüssel aus. Kopiere die vollständige Ausgabe. Das ist ein anderer Schlüssel als in Schritt 2.</p>
-    <pre>cat /etc/ssh/ssh_host_ed25519_key.pub</pre>
-    <p>Führe im <strong>Management-LXC</strong> die folgenden Zeilen einzeln aus.
-    Füge bei der Abfrage den Hostschlüssel ein. Ersetze die IP durch genau die Adresse,
-    die du im Formular verwenden wirst. Für Port 2222 wäre das erste Feld
-    <code>[192.168.1.101]:2222</code>.</p>
-    <pre>read -rp "Hostschlüssel: " hostkey
-    printf '\\n%s %s\\n' '192.168.1.101' "$hostkey" &gt;&gt; /etc/pve-update-center/known_hosts</pre></article>
-    <article><small>4 · Update-Center</small><h2>Dienst eintragen</h2>
-    <p>Öffne das Formular und starte mit einem Befehl, der nur Benutzer und Hostname ausgibt.</p>
+runuser -u updates -- bash -c '
+read -rp "Öffentlicher Schlüssel: " key
+umask 077
+printf "\\nrestrict %s\\n" "$key" &gt;&gt; /home/updates/.ssh/authorized_keys
+chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
+
+    <article class="target"><small>4 · Ziel-LXC</small><h2>Hostschlüssel anzeigen</h2>
+    <p>Lass die Ausgabe in der Proxmox-Konsole für Schritt 5 geöffnet.
+    Dieser Schlüssel bestätigt die Identität des Zielcontainers.</p>
+    <pre>cat /etc/ssh/ssh_host_ed25519_key.pub</pre></article>
+
+    <article class="management"><small>5 · Management-LXC</small><h2>Hostschlüssel hinterlegen</h2>
+    <p>Trage die IPv4-Adresse aus Schritt 1 ein. Der Befehl und das SSH-Ziel in Schritt 6 passen sich an.</p>
+    <div class="address"><label>Ziel-IP<input id="target-ip" placeholder="192.168.1.101"
+    autocomplete="off" inputmode="decimal" aria-describedby="target-error"></label>
+    <label>SSH-Port<input id="target-port" value="22" inputmode="numeric" aria-describedby="target-error"></label></div>
+    <div id="target-error" role="status"></div>
+    <p>Kopiere und starte den gesamten Block in der Bash-Konsole. Bei der Abfrage
+    <strong>Hostschlüssel</strong> füge die vollständige Ausgabe aus Schritt 4 ein und drücke Enter.</p>
+    <pre id="host-command">read -rp "Hostschlüssel: " hostkey &amp;&amp;
+printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/known_hosts</pre>
+    <noscript>Aktiviere JavaScript, um den Befehl mit deiner Adresse zu erstellen und zu kopieren.</noscript></article>
+
+    <article class="management"><small>6 · Management-LXC · Dashboard</small><h2>Dienst eintragen und testen</h2>
+    <p>Öffne das Formular und passe Name und CT-ID an. <strong>Das SSH-Ziel bestimmt,
+    wo Befehle laufen.</strong> Die Container-ID dient nur der Anzeige.</p>
     <dl><dt>Dienstname</dt><dd>Webserver</dd><dt>Container-ID</dt><dd>101</dd>
-    <dt>SSH-Ziel</dt><dd>updates@192.168.1.101</dd><dt>SSH-Port</dt><dd>22</dd>
-    <dt>Befehl im Container</dt><dd><code>id &amp;&amp; hostname</code></dd>
+    <dt>SSH-Ziel</dt><dd><pre id="ssh-target">–</pre></dd><dt>SSH-Port</dt><dd id="ssh-port">22</dd>
+    <dt>Befehl im Container</dt><dd><pre>id &amp;&amp; hostname</pre></dd>
     <dt>Intervall in Stunden</dt><dd>0 · manuell</dd></dl>
-    <a class="primary" href="/new">+ Dienst hinzufügen</a></article>
-    <article><small>5 · Dashboard</small><h2>Verbindung testen und Zeitplan aktivieren</h2>
+    <a class="primary" href="/new" target="_blank" rel="noopener">+ Dienst hinzufügen ↗</a>
     <p>Wähle <strong>Speichern</strong>, dann <strong>Jetzt starten</strong>. Öffne unter
     <strong>Protokolle</strong> den neuesten Lauf. Prüfe, ob Exit-Code 0, Benutzer
-    <code>updates</code> und der erwartete Hostname erscheinen.</p>
-    <p>Der Benutzer <code>updates</code> hat keine Administratorrechte. Für Debian-Paketupdates
-    richte zunächst die folgende Freigabe ein.</p></article>
-    <article id="apt"><small>6 · Ziel-LXC · Optional</small><h2>Debian-Paketupdates erlauben</h2>
+    <code>updates</code> und der erwartete Hostname erscheinen.</p></article>
+
+    <article class="target" id="apt"><small>7 · Ziel-LXC · Optional</small><h2>Debian-Paketupdates erlauben</h2>
     <p>Führe diesen Block einmal als <strong>root in der Konsole des Ziel-LXC</strong> aus.
     Er installiert bei Bedarf sudo und erlaubt dem Konto <code>updates</code>, ausschließlich
     das angegebene Update-Skript ohne Argumente als root aufzurufen. Er ersetzt die Dateien
     <code>pve-center-upgrade</code> unter /usr/local/sbin und /etc/sudoers.d.
     Die Einrichtung startet noch kein Upgrade.</p>
     <pre>{escape(APT_SETUP)}</pre>
-    <p>Prüfe, dass die Einrichtung ohne Fehler endet. Trage dann unter
+    <p>Prüfe, dass die Einrichtung ohne Fehler endet.</p></article>
+    <article class="management"><small>8 · Management-LXC · Dashboard</small>
+    <h2>Paketupdates aktivieren</h2><p>Trage unter
     <strong>Bearbeiten → Befehl im Container</strong> diese eine Zeile ein:</p>
     <pre>sudo -n /usr/local/sbin/pve-center-upgrade</pre>
     <p>Prüfe dein Backup. Speichere zunächst mit Intervall 0 und wähle <strong>Jetzt starten</strong>.
@@ -384,17 +459,17 @@ def guide():
     Mit Intervall 24 startet der erste automatische Lauf 24 Stunden nach dem Speichern.</p></article>
     <article><h2>Wenn der Test fehlschlägt</h2>
     <details><summary>APT · Could not open lock file (13: Permission denied)</summary>
-    <p>Dem SSH-Benutzer fehlen Schreibrechte. Richte die <a href="#apt">Freigabe aus Schritt 6</a>
+    <p>Dem SSH-Benutzer fehlen Schreibrechte. Richte die <a href="#apt">Freigabe aus Schritt 7</a>
     ein und ersetze den bisherigen APT-Befehl. Lösche keine Sperrdateien.</p></details>
     <details><summary>Permission denied (publickey)</summary><p>Prüfe Benutzername,
-    Dateirechte und den öffentlichen Schlüssel in authorized_keys aus Schritt 2.</p></details>
+    Dateirechte und den öffentlichen Schlüssel in authorized_keys aus Schritt 3.</p></details>
     <details><summary>Host key verification failed</summary><p>Vergleiche Adresse,
-    Port und Hostschlüssel mit Schritt 3. Prüfe einen geänderten Schlüssel zuerst
+    Port und Hostschlüssel mit Schritt 4 und 5. Prüfe einen geänderten Schlüssel zuerst
     über die Proxmox-Konsole des Zielcontainers.</p></details>
     <details><summary>Connection refused oder Zeitüberschreitung</summary><p>Prüfe,
     ob der Ziel-LXC läuft, die Adresse stimmt und der SSH-Port erreichbar ist.
     Im Ziel-LXC zeigt <code>systemctl status ssh</code> den Dienststatus.</p></details>
-    </article></main>"""
+    </article></main><script type="text/javascript">{GUIDE_JS}</script>"""
 
 
 def page(db, path):
@@ -479,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
+                         f"default-src 'none'; script-src 'sha256-{GUIDE_HASH}'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
         self.wfile.write(content.encode())
 

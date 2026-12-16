@@ -56,7 +56,7 @@ Die Startseite zeigt das Anmeldeformular. Benutzername ist **admin**, das bisher
 
 ## Zielcontainer verbinden
 
-Im angemeldeten Update-Center öffnet **Anleitung** die Schritt-für-Schritt-Hilfe unter `/anleitung`. Über **Dienst hinzufügen** oder **Bearbeiten** lässt sie sich in einem neuen Tab öffnen. Sie enthält ein Debian-Beispiel, die Einrichtung beider SSH-Schlüssel, einen Verbindungstest und Hilfe zu typischen Fehlermeldungen.
+Im angemeldeten Update-Center öffnet **Anleitung** die Schritt-für-Schritt-Hilfe unter `/anleitung`. Über **Dienst hinzufügen** oder **Bearbeiten** lässt sie sich in einem neuen Tab öffnen. Orange kennzeichnet den Ziel-LXC, Blau den Management-LXC. In Schritt 5 passen Ziel-IP und SSH-Port den Befehl für known_hosts und das SSH-Ziel an. Ein Klick auf einen Codeblock kopiert dessen Inhalt. Die Anleitung enthält ein Debian-Beispiel, die Einrichtung beider SSH-Schlüssel, einen Verbindungstest und Hilfe zu typischen Fehlermeldungen.
 
 Im Ziel-LXC muss ein SSH-Server erreichbar sein. Den öffentlichen Schlüssel aus der Ausgabe von id_ed25519.pub im Ziel als eigene Zeile in ~/.ssh/authorized_keys des vorgesehenen Benutzers hinterlegen. Nur die benötigten Rechte vergeben. Für Paketupdates eignet sich ein dedizierter Benutzer mit sudo-Recht für ein festes, root-eigenes Update-Skript. Das Dashboard kann beliebige Befehle mit den Rechten dieses SSH-Kontos ausführen.
 
@@ -78,7 +78,7 @@ Unbekannte oder veränderte Hostschlüssel werden abgelehnt. Nur den öffentlich
 
 1. Über **Dienst hinzufügen** einen Namen und die CT-ID als Kennzeichnung sowie SSH-Ziel (z. B. `updates@192.168.1.101`) und Port eintragen. Mit dem Befehl `id && hostname` und Intervall 0 beginnen.
 2. **Jetzt starten** wählen. Das Dashboard aktualisiert sich alle 15 Sekunden. Unter **Protokolle** einen Lauf öffnen und die Container-Identität prüfen.
-3. Über **Bearbeiten** einen zum Dienst passenden, nicht interaktiven Befehl hinterlegen. Für Debian-Systempakete zuerst als root im Ziel-LXC die Freigabe unter **Anleitung → Schritt 6** einrichten und danach im Dashboard `sudo -n /usr/local/sbin/pve-center-upgrade` verwenden. Vor automatischen Updates Backups und Wiederherstellung prüfen.
+3. Über **Bearbeiten** einen zum Dienst passenden, nicht interaktiven Befehl hinterlegen. Für Debian-Systempakete zuerst als root im Ziel-LXC die Freigabe unter **Anleitung → Schritt 7** einrichten und danach im Dashboard `sudo -n /usr/local/sbin/pve-center-upgrade` verwenden. Vor automatischen Updates Backups und Wiederherstellung prüfen.
 4. Ein Intervall von 24 startet den ersten automatischen Lauf nach 24 Stunden. Speichern setzt den Zeitplan neu. 0 pausiert die Automatik. Bereits eingereihte Läufe behalten ihren Befehl. Überfällige Termine werden einmal nachgeholt. Manuelle Läufe verschieben künftige Termine nicht.
 
 Der Dienst läuft als pve-update im Management-LXC. Ausschließlich das SSH-Ziel bestimmt den Ausführungsort. Die CT-ID wird nicht gegen Proxmox geprüft. Nur vertrauenswürdigen Administratoren Zugriff gewähren. Eingereihte Läufe behalten Ziel, Port und Befehl. Gestoppte Container werden nicht gestartet. Alle Aufträge laufen nacheinander. Nach einer Stunde wird der lokale SSH-Prozess beendet. Nach Abbruch oder Zeitlimit vor einem erneuten Start im Container prüfen, ob der Prozess weiterläuft.
