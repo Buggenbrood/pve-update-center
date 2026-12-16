@@ -11,7 +11,7 @@ class CenterTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         c.initialize(self.db)
-        self.form = dict(action="add", name="Web", hours="24", ct="101", command="echo foo")
+        self.form = dict(action="add", name="Web", hours="24", ct="101", target="updates@web.lan", port="22", command="echo foo")
         c.change(self.db, self.form)
 
     def test_schedule(self):
@@ -27,17 +27,17 @@ class CenterTest(unittest.TestCase):
 
     def test_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
-            old = c.PCT
-            self.addCleanup(setattr, c, "PCT", old)
-            c.PCT = str(Path(tmp) / "pct")
+            old = c.SSH
+            self.addCleanup(setattr, c, "SSH", old)
+            c.SSH = str(Path(tmp) / "ssh")
             for code in (0, 7):
-                Path(c.PCT).write_text('#!/bin/sh\necho "$@"\necho "<bad>" >&2\nexit %s\n' % code)
-                Path(c.PCT).chmod(0o700)
+                Path(c.SSH).write_text('#!/bin/sh\necho "$@"\necho "<bad>" >&2\nexit %s\n' % code)
+                Path(c.SSH).chmod(0o700)
                 c.change(self.db, dict(action="run", id="1"))
                 c.execute(self.db, c.claim(self.db))
                 run = self.db.execute("SELECT * FROM runs ORDER BY id DESC").fetchone()
                 self.assertEqual(run["code"], code)
-                self.assertIn("exec 101 -- /bin/sh -c echo foo", run["output"])
+                self.assertIn("-p 22 -- updates@web.lan echo foo", run["output"])
             self.assertIn("&lt;bad&gt;", c.page(self.db, "/run/2"))
             self.assertIn("Fehler", c.page(self.db, "/"))
             self.assertNotIn("Letzter Erfolg<strong>–", c.page(self.db, "/"))
@@ -67,7 +67,17 @@ class CenterTest(unittest.TestCase):
                 c.Handler(Connection(), ("local", 0), None)
                 return Connection.output.getvalue()
             self.assertIn(b"401 Unauthorized", request(auth=False))
-            fields = "action=add&name=Example&ct=123&command=true&hours=0"
+            fields = "action=add&name=Example&ct=123&target=updates@web.lan&port=22&command=true&hours=0"
             self.assertIn(b"403 Forbidden", request("POST", body=fields))
             self.assertIn(b"303 See Other", request("POST", body=fields+"&token="+c.TOKEN))
             self.assertIn(b"Example", request())
+
+    def test_target_snapshot(self):
+        for target in ("-oProxyCommand=x", "user@host;ls", "user@host extra"):
+            with self.assertRaises(ValueError):
+                c.change(self.db, dict(self.form, target=target))
+        c.change(self.db, dict(action="run", id="1"))
+        c.change(self.db, dict(self.form, action="edit", id="1", target="new@other", port="2222"))
+        args = c.ssh_args(c.claim(self.db))
+        self.assertIn("-oStrictHostKeyChecking=yes", args)
+        self.assertEqual(args[-4:], ["22", "--", "updates@web.lan", "echo foo"])

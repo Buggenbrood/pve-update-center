@@ -1,8 +1,12 @@
 [Unit]
 Description=PVE Update-Center
-After=pve-cluster.service pve-guests.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
+User=pve-update
+Group=pve-update
+NoNewPrivileges=yes
 StateDirectory=pve-update-center
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/pve-update-center

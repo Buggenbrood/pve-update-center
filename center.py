@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 DB = Path("center.sqlite")
-PCT = "/usr/sbin/pct"
+SSH = "/usr/bin/ssh"
 TOKEN = secrets.token_hex(32)
 HOST = "127.0.0.1"
 PORT = 8787
@@ -44,6 +44,27 @@ def initialize(db):
     """)
 
 
+    if "target" not in {row["name"] for row in db.execute("PRAGMA table_info(services)")}:
+        db.executescript("""
+        BEGIN IMMEDIATE;
+        ALTER TABLE services ADD COLUMN target TEXT DEFAULT '';
+        ALTER TABLE services ADD COLUMN port INTEGER DEFAULT 22;
+        ALTER TABLE runs ADD COLUMN target TEXT DEFAULT '';
+        ALTER TABLE runs ADD COLUMN port INTEGER DEFAULT 22;
+        UPDATE services SET hours=0,due=NULL;
+        UPDATE runs SET status='Abgebrochen',finished=unixepoch() WHERE finished IS NULL;
+        COMMIT;
+        """)
+
+
+def ssh_args(job):
+    return [SSH, "-F", "/dev/null", "-T", "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes", "-oUserKnownHostsFile=/etc/pve-update-center/known_hosts",
+            "-oGlobalKnownHostsFile=/dev/null", "-oIdentitiesOnly=yes", "-oConnectTimeout=15",
+            "-i", "/etc/pve-update-center/id_ed25519", "-p", str(job["port"]),
+            "--", job["target"], job["command"]]
+
+
 def change(db, form):
     db.execute("BEGIN IMMEDIATE")
     try:
@@ -51,21 +72,24 @@ def change(db, form):
         if action in ("add", "edit"):
             name, cmd = form["name"].strip(), form["command"].strip()
             ct, hours = int(form["ct"]), int(form["hours"])
-            if not (100 <= ct <= 999999999 and 0 <= hours <= 8760
+            target, port = form["target"].strip(), int(form["port"])
+            if not (re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,31}@[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}", target)
+                    and 1 <= port <= 65535
+                    and 100 <= ct <= 999999999 and 0 <= hours <= 8760
                     and 0 < len(name) <= 80 and 0 < len(cmd) <= 4096
                     and "\0" not in cmd):
                 raise ValueError
             due = int(time.time()) + hours * 3600 if hours else None
             if action == "add":
-                db.execute("INSERT INTO services VALUES(NULL,?,?,?,?,?)",
-                           (name, ct, cmd, hours, due))
+                db.execute("INSERT INTO services VALUES(NULL,?,?,?,?,?,?,?)",
+                           (name, ct, cmd, hours, due, target, port))
             else:
-                db.execute("""UPDATE services SET name=?,command=?,hours=?,due=?
+                db.execute("""UPDATE services SET name=?,command=?,hours=?,due=?,target=?,port=?
                               WHERE id=? AND ct=?""",
-                           (name, cmd, hours, due, int(form["id"]), ct))
+                           (name, cmd, hours, due, target, port, int(form["id"]), ct))
         elif action == "run":
-            db.execute("""INSERT INTO runs(service,command,status)
-                          SELECT id,command,'Wartet' FROM services WHERE id=?""",
+            db.execute("""INSERT INTO runs(service,command,status,target,port)
+                          SELECT id,command,'Wartet',target,port FROM services WHERE id=? AND target!=''""",
                        (int(form["id"]),))
         else:
             raise ValueError
@@ -81,9 +105,9 @@ def change(db, form):
 def claim(db):
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""INSERT OR IGNORE INTO runs(service,command,status)
-                      SELECT id,command,'Wartet' FROM services WHERE due<=unixepoch()""")
-        job = db.execute("""SELECT r.id,r.command,s.ct,s.id AS sid
+        db.execute("""INSERT OR IGNORE INTO runs(service,command,status,target,port)
+                      SELECT id,command,'Wartet',target,port FROM services WHERE due<=unixepoch()""")
+        job = db.execute("""SELECT r.id,r.command,r.target,r.port,s.ct,s.id AS sid
                             FROM runs r JOIN services s ON s.id=r.service
                             WHERE status='Wartet' ORDER BY r.id LIMIT 1""").fetchone()
         if job:
@@ -100,8 +124,7 @@ def execute(db, job, timeout=3600):
     status = "Fehler"
     note = ""
     try:
-        with subprocess.Popen([PCT, "exec", str(job["ct"]), "--", "/bin/sh",
-                               "-c", job["command"]], stdin=subprocess.DEVNULL,
+        with subprocess.Popen(ssh_args(job), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               start_new_session=True) as proc:
             try:
@@ -110,7 +133,7 @@ def execute(db, job, timeout=3600):
                 os.killpg(proc.pid, signal.SIGKILL)
                 output = exc.output or b""
                 status = "Zeitlimit"
-                note = "\npct beendet. Prozess im Container prüfen."
+                note = "\nSSH beendet. Prozess im Container prüfen."
             else:
                 code = proc.returncode
                 if code == 0:
@@ -148,11 +171,14 @@ def form_start(action, sid=""):
 
 
 def editor(s=None):
-    data = s or dict(id="", name="", ct="", command="", hours=0)
+    data = s or dict(id="", name="", ct="", target="", port=22, command="", hours=0)
     return form_start("edit" if s else "add", data["id"]) + f"""
     <label>Dienstname<input name=name required maxlength=80 value="{escape(data['name'])}"></label>
     <label>Container-ID<input name=ct type=number min=100 max=999999999 required
     value="{data['ct']}" {'readonly' if s else ''}></label>
+    <label>SSH-Ziel (Benutzer@Adresse)<input name=target required
+    placeholder="updates@192.168.1.101" value="{escape(data['target'])}"></label>
+    <label>SSH-Port<input type=number name=port min=1 max=65535 required value="{data['port']}"></label>
     <label>Befehl im Container<textarea required name=command maxlength=4096 rows=4
     placeholder="apt-get update &amp;&amp; apt-get upgrade -y">{escape(data['command'])}</textarea></label>
     <label>Intervall in Stunden · 0 für manuell
@@ -176,13 +202,13 @@ def dashboard(db):
         status = s["status"] or "Noch kein Lauf"
         busy = status in ("Wartet", "Läuft")
         schedule = f"Alle {s['hours']} Std." if s["hours"] else "Manuell"
-        html += f"""<article><header><h2>{escape(s['name'])} <small>LXC {s['ct']}</small></h2>
+        html += f"""<article><header><h2>{escape(s['name'])} <small>LXC {s['ct']}</small> <small>{escape(s['target']) or 'SSH-Ziel fehlt'} · Port {s['port']}</small></h2>
         <b class="{status}">{status}</b></header>
         <section><div>Letzter Erfolg<strong>{stamp(s['success'])}</strong></div>
         <div>Letzter Start<strong>{stamp(s['started'])}</strong></div>
         <div>Nächster Lauf · {schedule}<strong>{stamp(s['due'])}</strong></div></section>
         <footer><a href="/logs/{sid}">Protokolle</a><a href="/edit/{sid}">Bearbeiten</a>
-        {form_start('run',sid)}<button {'disabled' if busy else ''}>Jetzt starten</button></form>
+        {form_start('run',sid)}<button {'disabled' if busy or not s["target"] else ''}>Jetzt starten</button></form>
         </footer></article>"""
     return html
 
@@ -204,7 +230,7 @@ def page(db, path):
             body = f"""<a href="/logs/{r['service']}">← Alle Läufe</a>
             <h1>Lauf #{sid} · {r['status']}</h1>
             {stamp(r['started'])} bis {stamp(r['finished'])} · Exit-Code {r['code'] if r['code'] is not None else '–'}
-            <pre>$ {escape(r['command'])}\n\n{escape(r['output'])}</pre>"""
+            <p>{escape(r['target'])} · Port {r['port']}</p><pre>$ {escape(r['command'])}\n\n{escape(r['output'])}</pre>"""
         else:
             s = db.execute("SELECT * FROM services WHERE id=?", (sid,)).fetchone()
             if not s:
