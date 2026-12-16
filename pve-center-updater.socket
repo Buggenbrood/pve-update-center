@@ -1,0 +1,10 @@
+[Unit]
+Description=PVE Update-Center update requests
+
+[Socket]
+ListenStream=/run/pve-center-updater.sock
+SocketMode=0660
+SocketGroup=pve-update
+
+[Install]
+WantedBy=sockets.target

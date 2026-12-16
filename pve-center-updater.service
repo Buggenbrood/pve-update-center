@@ -1,0 +1,8 @@
+[Unit]
+Description=PVE Update-Center application updater
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/pve-update-center/updater.py
+RuntimeMaxSec=240
+UMask=0022
+NoNewPrivileges=yes

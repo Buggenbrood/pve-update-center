@@ -11,7 +11,7 @@ cd "$src"
 if [[ -f REVISION ]]; then
     revision=$(cat REVISION)
 else
-    revision=$(git rev-parse --short HEAD)
+    revision=$(git rev-parse HEAD)
 fi
 cfg=/etc/pve-update-center
 envfile=/etc/pve-update-center.env
@@ -56,6 +56,15 @@ if ! id pve-update >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /var/lib/pve-update-center --shell /usr/sbin/nologin pve-update
 fi
 install -d -m 0750 -g pve-update "$cfg"
+if [[ ${1:-} != --from-pve ]]; then
+    read -rsp "GitHub-Lesetoken für Selbstupdates (Enter behält bisherigen Stand): " gh_token
+    echo
+    if [[ -n $gh_token ]]; then
+        printf '%s\n' "$gh_token" > "$cfg/github.token"
+        chmod 600 "$cfg/github.token"
+    fi
+    unset gh_token
+fi
 if [[ ! -f $envfile ]]; then
     password=$(openssl rand -hex 16)
     printf 'CENTER_PASSWORD=%s\n' "$password" > "$envfile"
@@ -81,11 +90,21 @@ chmod 640 "$cfg"/https.{key,crt}
 
 echo "[3/4] Programm und Systemdienst installieren"
 install -d -m 755 "$app"
+release=$(mktemp -d "$app/release-XXXXXXXX")
 for file in center.py style.css test_center.py README.md; do
-    if [[ ! $file -ef $app/$file ]]; then install -m 644 "$file" "$app/"; fi
+    install -m 644 "$file" "$release/"
 done
-install -m 644 "$unit" "/etc/systemd/system/$unit"
+printf '%s\n' "$revision" > "$release/REVISION"
+chmod 644 "$release/REVISION"
+chmod 755 "$release"
+touch "$app/update.lock"
+chmod 644 "$app/update.lock"
+ln -sfn "$release" "$app/.next"
+mv -Tf "$app/.next" "$app/current"
+install -m 644 updater.py "$app/"
+install -m 644 "$unit" pve-center-updater.socket pve-center-updater.service /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now pve-center-updater.socket
 systemctl enable "$unit"
 systemctl restart "$unit"
 

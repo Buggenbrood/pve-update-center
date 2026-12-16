@@ -1,3 +1,6 @@
+import fcntl
+import json
+import socket
 from http.cookies import CookieError, SimpleCookie
 import os
 import re
@@ -148,15 +151,21 @@ def execute(db, job, timeout=3600):
 
 def worker():
     db = connect()
+    lock = (BASE.parent / "update.lock").open() if (BASE.parent / "update.lock").exists() else None
     while True:
         try:
             wake.clear()
+            if lock:
+                fcntl.flock(lock, fcntl.LOCK_SH)
             job = claim(db)
             if job:
                 execute(db, job)
                 continue
         except Exception:
             traceback.print_exc()
+        finally:
+            if lock:
+                fcntl.flock(lock, fcntl.LOCK_UN)
         wake.wait(15)
 
 
@@ -214,9 +223,59 @@ def dashboard(db):
     return html
 
 
+BASE = Path(__file__).resolve().parent
+UPDATE_STATUS = Path("/run/pve-center-status.json")
+
+
+def system_status():
+    try:
+        data = json.loads(UPDATE_STATUS.read_text())
+        if data["busy"] and time.time() - data["at"] > 245:
+            return {"message": "Zeitlimit erreicht. Bitte erneut prüfen."}
+        return data
+    except FileNotFoundError:
+        return {"message": "Noch keine Prüfung seit dem Systemstart."}
+
+
+def system_page():
+    info = system_status()
+    current = (BASE / "REVISION").read_text().strip() if (BASE / "REVISION").exists() else "lokal"
+    latest = info.get("latest")
+    body = f"""<h1>System</h1><article><h2>Update-Center</h2>
+    <p>Installiert · <code>{escape(current[:12])}</code></p>
+    <p>{escape(info['message'])}</p>"""
+    if info.get("busy"):
+        return body + '<p>Nach dem Neustart erneut anmelden.</p></article>'
+    if latest and latest != current:
+        body += f"""<p><a href="https://github.com/Buggenbrood/pve-update-center/commit/{latest}">
+        main · {latest[:12]}</a></p>
+        <p>Die Installation startet das Update-Center neu und beendet deine Sitzung.</p>"""
+    body += '<footer>'
+    for action, label in [("check", "Nach Updates suchen"), (latest, "Update installieren")]:
+        if action and action != current:
+            body += f"""<form method="post" action="/system">
+            <input type=hidden name=token value="{TOKEN}">
+            <button name=action value="{action}">{label}</button></form>"""
+    return body + "</footer></article>"
+
+
+def request_update(action):
+    info = system_status()
+    if info.get("busy") or not action or action not in ("check", info.get("latest")):
+        raise ValueError
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(5)
+        client.connect("/run/pve-center-updater.sock")
+        client.sendall(action.encode() + b"\n")
+        if client.recv(2) != b"OK":
+            raise OSError
+
+
 def page(db, path):
     if path == "/":
         body = dashboard(db)
+    elif path == "/system":
+        body = system_page()
     elif path == "/new":
         body = "<h1>Dienst hinzufügen</h1><article>" + editor() + "</article>"
     else:
@@ -244,10 +303,12 @@ def page(db, path):
                 body += "".join(f"""<p><a href="/run/{r['id']}">#{r['id']} · {stamp(r['started'])} · {r['status']} →</a></p>""" for r in runs) or "Noch keine Läufe."
             body += "</article>"
     refresh = '<meta http-equiv="refresh" content="15">' if path == "/" else ""
+    if path == "/system" and system_status().get("busy"):
+        refresh = '<meta http-equiv="refresh" content="4">'
     return f"""<!doctype html><html lang=de><meta charset=utf-8>
     <meta name=viewport content="width=device-width, initial-scale=1">{refresh}
     <title>PVE Update-Center</title><style>{STYLE}</style>
-    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> <form method="post" action="/logout"><input type="hidden" name="token" value="{TOKEN}"><button>Abmelden</button></form></nav>{body}</html>"""
+    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> <a href="/system">System</a> <form method="post" action="/logout"><input type="hidden" name="token" value="{TOKEN}"><button>Abmelden</button></form></nav>{body}</html>"""
 
 
 STYLE = Path(__file__).with_name("style.css").read_text()
@@ -294,9 +355,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content.encode())
 
-    def redirect(self, sid=None):
+    def redirect(self, sid=None, location="/"):
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         if sid is not None:
             secure = "; Secure" if HOST != "127.0.0.1" else ""
@@ -349,6 +410,14 @@ class Handler(BaseHTTPRequestHandler):
                 with session_lock:
                     sessions.pop(sid, None)
                 return self.redirect("")
+            if self.path == "/system":
+                try:
+                    request_update(form.get("action"))
+                except ValueError:
+                    return self.send_error(409)
+                except OSError:
+                    return self.send_error(503, "Update-Dienst nicht erreichbar")
+                return self.redirect(location="/system")
             if self.path != "/":
                 return self.send_error(404)
         elif not authenticated:

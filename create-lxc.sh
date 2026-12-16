@@ -28,8 +28,8 @@ for cmd in pveam pct pvesm pvesh git ip; do
     command -v "$cmd" >/dev/null || fail "$cmd fehlt."
 done
 cd "$(dirname "$0")"
-revision=$(git rev-parse --short HEAD)
-files=(install.sh center.py style.css README.md test_center.py pve-update-center.service)
+revision=$(git rev-parse HEAD)
+files=(updater.py pve-center-updater.socket pve-center-updater.service install.sh center.py style.css README.md test_center.py pve-update-center.service)
 for file in "${files[@]}"; do [[ -s $file ]] || fail "$file fehlt."; done
 
 echo "PVE Update-Center · Neuer Management-LXC · $revision"
@@ -59,6 +59,18 @@ echo "Bei DHCP bitte eine feste Zuordnung einrichten. Zugriff auf das Verwaltung
 read -rp "Container erstellen und Update-Center installieren? [j/N] " answer
 [[ $answer =~ ^[jJyY]$ ]] || exit 0
 
+while true; do
+    read -rsp "Root-Passwort für den neuen LXC (mindestens 12 Zeichen): " rootpw
+    echo
+    read -rsp "Root-Passwort wiederholen: " repeat
+    echo
+    if [[ ${#rootpw} -ge 12 && $rootpw == "$repeat" ]]; then break; fi
+    echo "Zu kurz oder nicht identisch. Bitte erneut eingeben."
+done
+unset repeat
+read -rsp "GitHub-Lesetoken für spätere Selbstupdates (Enter zum Überspringen): " gh_token
+echo
+
 echo "[1/3] Debian-Template vorbereiten"
 pveam update
 pattern='^debian-12-standard_.*_amd64.tar.(zst|xz|gz)$'
@@ -75,6 +87,8 @@ pct create "$ct" "$volume" --hostname "$name" --unprivileged 1 --onboot 1 \
     --cores 1 --memory 1024 --swap 512 --rootfs "$root:8" --net0 "$net"
 trap 'if (( $? != 0 )); then echo "CT $ct bleibt erhalten. Status mit pct status $ct prüfen. Für die manuelle Installation pct enter $ct verwenden." >&2; fi' EXIT
 pct start "$ct"
+printf 'root:%s\n' "$rootpw" | pct exec "$ct" -- chpasswd
+unset rootpw
 ready=no
 for attempt in {1..60}; do
     if pct exec "$ct" -- sh -c 'test -d /run/systemd/system && ip -4 -o addr show dev eth0 scope global | grep -q "inet " && ip -4 route show default | grep -q default' 2>/dev/null; then
@@ -84,6 +98,11 @@ for attempt in {1..60}; do
     sleep 2
 done
 [[ $ready == yes ]] || fail "Kein IPv4-Netz mit Standardroute nach 120 Sekunden."
+
+if [[ -n $gh_token ]]; then
+    printf '%s\n' "$gh_token" | pct exec "$ct" -- sh -ec 'umask 077; mkdir -p /etc/pve-update-center; cat > /etc/pve-update-center/github.token; test -s /etc/pve-update-center/github.token'
+fi
+unset gh_token
 
 echo "[3/3] Update-Center in CT $ct installieren"
 stage=/root/pve-update-setup

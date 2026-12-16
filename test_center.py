@@ -82,6 +82,15 @@ class CenterTest(unittest.TestCase):
             self.assertIn(b"403 Forbidden", request("POST", body=fields))
             self.assertIn(b"303 See Other", request("POST", body=fields, cookie=cookie))
             self.assertIn(b"Example", request(cookie=cookie))
+            self.assertIn(b"303 See Other", request(path="/system"))
+            with patch.object(c, "system_status", return_value={"message": "Test", "latest": "b"*40}):
+                self.assertIn(b"Update installieren", request(path="/system", cookie=cookie))
+            with patch.object(c, "request_update") as update:
+                self.assertIn(b"403 Forbidden", request("POST", "/system", "action=check", cookie))
+                update.assert_not_called()
+                response = request("POST", "/system", "action=check&token="+c.TOKEN, cookie)
+                self.assertIn(b"Location: /system", response)
+                update.assert_called_once_with("check")
             logout = request("POST", "/logout", "token="+c.TOKEN, cookie)
             self.assertIn(b"Max-Age=0", logout)
             self.assertNotIn(b"Example", request(cookie=cookie))

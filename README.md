@@ -17,7 +17,7 @@ Der Aufruf installiert Git und CA-Zertifikate auf dem Host, falls Git fehlt. Bei
 - Übersicht prüfen und mit **j** bestätigen. Der Assistent lädt bei Bedarf das Debian-12-Standardtemplate für amd64, erstellt den unprivilegierten LXC mit Autostart, 1 CPU-Kern, 1 GiB RAM, 512 MiB Swap und 8 GiB Speicher und startet die Installation darin.
 - Am Ende URL, Benutzer, Passwort und Zertifikatsfingerabdruck sichern. HTTPS-Port 8787 auf das Verwaltungsnetz beschränken. Für die Anbindung der Dienste siehe [Zielcontainer verbinden](#zielcontainer-verbinden).
 
-Zur Administration auf dem Host `pct enter CTID` verwenden. Der Assistent setzt kein Root-Passwort und benötigt keinen eingehenden SSH-Zugang zum Management-LXC. Bei einem Fehler bleibt ein bereits erstellter Container erhalten. Nach Behebung der Ursache im Container `bash /root/pve-update-setup/install.sh` ausführen, sofern alle Dateien übertragen wurden. Andernfalls den folgenden Aufruf im Container nutzen. Den Host-Assistenten nur für neue Container verwenden.
+Zur Administration auf dem Host `pct enter CTID` verwenden. Der Assistent fragt das Root-Passwort für den neuen LXC zweimal verdeckt ab (mindestens 12 Zeichen). Es gilt für die Linux-Konsole des Containers. Das Dashboard erhält ein separates Passwort für admin. SSH-Root-Login wird nicht eingerichtet. Bei einem Fehler bleibt ein bereits erstellter Container erhalten. Nach Behebung der Ursache im Container `bash /root/pve-update-setup/install.sh` ausführen, sofern alle Dateien übertragen wurden. Andernfalls den folgenden Aufruf im Container nutzen. Den Host-Assistenten nur für neue Container verwenden.
 
 ## Installation und Updates im bestehenden Management-LXC
 
@@ -27,7 +27,7 @@ In der Proxmox-Konsole **im eigenen Management-LXC** als root diesen Aufruf einf
 (set -e; apt-get update; apt-get install -y git ca-certificates; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/install.sh")
 ```
 
-Git lädt den aktuellen Stand von main. Bei einem privaten Repository als Username den GitHub-Namen und als Password ein GitHub-Token mit Lesezugriff auf den Repository-Inhalt eingeben. Den Token nur in der Passwortabfrage von Git eingeben. Der temporäre Checkout wird anschließend gelöscht.
+Git lädt den aktuellen Stand von main. Bei einem privaten Repository als Username den GitHub-Namen und als Password ein GitHub-Token mit Lesezugriff auf den Repository-Inhalt eingeben. Für die optionale Selbstaktualisierung folgt später eine separate Token-Abfrage. Der temporäre Checkout wird anschließend gelöscht.
 
 1. Der Assistent installiert fehlende Pakete und testet die Anwendung.
 2. Die gewünschte lokale IPv4-Adresse auswählen oder die Vorgabe mit Enter übernehmen und bestätigen.
@@ -36,7 +36,19 @@ Git lädt den aktuellen Stand von main. Bei einem privaten Repository als Userna
 
 Den Zugriff auf TCP 8787 per Firewall auf das eigene Verwaltungsnetz beschränken. Keine öffentliche Portfreigabe einrichten. Das Passwort steht für root in /etc/pve-update-center.env. Der öffentliche SSH-Schlüssel wird am Ende angezeigt. Die Einrichtung der Zielcontainer folgt unten.
 
-**Updates** erfolgen über denselben Aufruf. Vorher laufende Aufträge abschließen lassen, da der Dienst neu startet. Die Datenbank, Zugangsdaten und SSH-Schlüssel bleiben erhalten. Bei einer geänderten IP-Adresse oder weniger als 30 Tagen Restlaufzeit ersetzt der Installer das Zertifikat. Den Aufruf vor Ablauf des ein Jahr gültigen Zertifikats erneut ausführen. Beim Wechsel von einer bisherigen Installation mit SSH-Tunnel erfolgt der Zugriff anschließend direkt per HTTPS.
+**Manuelle Updates** erfolgen über denselben Aufruf. Vorher laufende Aufträge abschließen lassen, da der Dienst neu startet. Die Datenbank, Zugangsdaten und SSH-Schlüssel bleiben erhalten. Bei einer geänderten IP-Adresse oder weniger als 30 Tagen Restlaufzeit ersetzt der Installer das Zertifikat. Den Aufruf vor Ablauf des ein Jahr gültigen Zertifikats erneut ausführen. Beim Wechsel von einer bisherigen Installation mit SSH-Tunnel erfolgt der Zugriff anschließend direkt per HTTPS.
+
+## Selbstaktualisierung unter „System“
+
+Bei bestehenden Installationen den Installer im Management-LXC einmal wie oben ausführen. Wer sich noch nicht an dessen Konsole anmelden kann, verwendet in der PVE-Shell `pct enter CTID` mit der eigenen Container-ID und setzt **im Container** mit `passwd root` ein Passwort. Der Installer für bestehende Container verändert das Root-Passwort nicht.
+
+Der Installer fragt zusätzlich verdeckt nach einem GitHub-Lesetoken. Für das private Repository ein Fine-grained Personal Access Token nur für dieses Repository mit **Contents → Read-only** verwenden. Enter überspringt die Einrichtung oder behält ein vorhandenes Token. Die Git-Anmeldung für den Download wird nicht automatisch gespeichert. Das Update-Token liegt im Management-LXC in /etc/pve-update-center/github.token (root, 0600). Zum Ersetzen den Installer erneut ausführen. Ohne Token ist die Prüfung bei einem privaten Repository nicht möglich.
+
+1. Im Dashboard **System → Nach Updates suchen** wählen. Der Dienst vergleicht den installierten Commit mit main.
+2. Den angebotenen Commit ansehen und **Update installieren** wählen. Wurde main zwischenzeitlich geändert, erneut prüfen.
+3. Der separate Systemdienst lädt die Programmdateien dieses Commits, führt die Anwendungstests ohne Root-Rechte aus und wechselt die Version, sofern kein Containerauftrag läuft. Nach dem Neustart erneut anmelden und unter **System** das Ergebnis prüfen. Wenn die HTTPS-Prüfung fehlschlägt, wird auf die vorigen Programmdateien zurückgeschaltet. Das ist keine Datenbanksicherung.
+
+Über die Oberfläche werden center.py, style.css, test_center.py und README.md aktualisiert. Für neue Systemabhängigkeiten, den privilegierten Update-Dienst, systemd-Units und Zertifikate weiterhin den Installer im LXC verwenden. Vorherige Programmversionen bleiben unter /opt/pve-update-center/release-* erhalten. Diagnose mit `journalctl -u pve-center-updater.service`. Die Versionsanzeige bezieht sich auf den Stand der Anwendung.
 
 ## Anmeldung
 
