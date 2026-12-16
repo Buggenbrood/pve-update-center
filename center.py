@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 import signal
+import ssl
 import sqlite3
 import subprocess
 import threading
@@ -17,7 +18,7 @@ from urllib.parse import parse_qs
 DB = Path("center.sqlite")
 SSH = "/usr/bin/ssh"
 TOKEN = secrets.token_hex(32)
-HOST = "127.0.0.1"
+HOST = os.getenv("CENTER_IP", "127.0.0.1")
 PORT = 8787
 wake = threading.Event()
 
@@ -252,6 +253,18 @@ def page(db, path):
 STYLE = Path(__file__).with_name("style.css").read_text()
 
 
+class Server(ThreadingHTTPServer):
+    tls = None
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        sock.settimeout(20)
+        if self.tls:
+            # Handshake on first read in the request thread.
+            sock = self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+        return sock, addr
+
+
 class Handler(BaseHTTPRequestHandler):
     def handle_request(self, post=False):
         if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
@@ -306,7 +319,12 @@ if __name__ == "__main__":
     if len(password) < 16:
         raise SystemExit("Mindestens 16 Zeichen erforderlich")
     AUTH = b"Basic " + base64.b64encode(("admin:" + password).encode())
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = Server((HOST, PORT), Handler)
+    if HOST != "127.0.0.1":
+        server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        server.tls.load_cert_chain("/etc/pve-update-center/https.crt",
+                                   "/etc/pve-update-center/https.key")
     initial = connect()
     initialize(initial)
     initial.close()

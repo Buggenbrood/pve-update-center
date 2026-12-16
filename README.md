@@ -2,38 +2,24 @@
 
 Das Dashboard läuft in einem eigenen unprivilegierten Debian-LXC (Debian 12 oder neuer, systemd). Es erreicht die Zielcontainer direkt über SSH, auch über Knotengrenzen hinweg. Kein Dienst auf dem Proxmox-Host, kein Proxmox-API-Token und kein Nesting erforderlich.
 
-## Installation im Management-LXC
+## Geführte Installation und Updates
 
-Als root im neuen Container ausführen. Für das private Repository benötigt Git Lesezugriff. Den Schlüssel für die Zielcontainer getrennt vom Git-Zugang halten.
-
-```bash
-apt-get update
-apt-get install -y python3 git openssh-client openssl
-git clone --branch main https://github.com/Buggenbrood/pve-update-center.git /opt/pve-update-center
-cd /opt/pve-update-center
-useradd --system --user-group --home-dir /var/lib/pve-update-center --shell /usr/sbin/nologin pve-update
-install -d -m 0750 -g pve-update /etc/pve-update-center
-ssh-keygen -t ed25519 -N '' -f /etc/pve-update-center/id_ed25519
-chown pve-update:pve-update /etc/pve-update-center/id_ed25519
-touch /etc/pve-update-center/known_hosts
-chmod 644 /etc/pve-update-center/known_hosts
-cat /etc/pve-update-center/id_ed25519.pub
-umask 077
-echo "CENTER_PASSWORD=$(openssl rand -hex 24)" > /etc/pve-update-center.env
-cat /etc/pve-update-center.env
-install -m 644 pve-update-center.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now pve-update-center
-systemctl status pve-update-center
-```
-
-Auf dem eigenen Rechner einen SSH-Tunnel öffnen und Benutzer und Hostnamen anpassen. Dafür muss ein SSH-Zugang zum Management-LXC bestehen.
+In der Proxmox-Konsole **im eigenen Management-LXC** als root diesen Aufruf einfügen. Empfohlen wird ein frischer Debian-12- oder Debian-13-Container mit fester IPv4-Adresse, systemd und Internetzugang. Port 8787 muss frei oder bereits vom Update-Center belegt sein.
 
 ```bash
-ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 adminuser@MANAGEMENT-LXC
+(set -e; apt-get update; apt-get install -y git ca-certificates; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/install.sh")
 ```
 
-[Dashboard öffnen](http://127.0.0.1:8787/) und mit **admin** und dem Wert hinter CENTER_PASSWORD= anmelden. Passwort sicher verwahren. Der Server lauscht nur lokal. HTTP Basic ausschließlich lokal oder im SSH-Tunnel verwenden. Keine öffentliche Portfreigabe einrichten.
+Git lädt den aktuellen Stand von main. Bei einem privaten Repository als Username den GitHub-Namen und als Password ein GitHub-Token mit Lesezugriff auf den Repository-Inhalt eingeben. Den Token nur in der Passwortabfrage von Git eingeben. Der temporäre Checkout wird anschließend gelöscht.
+
+1. Der Assistent installiert fehlende Pakete und testet die Anwendung.
+2. Die gewünschte lokale IPv4-Adresse auswählen oder die Vorgabe mit Enter übernehmen und bestätigen.
+3. Der Installer legt Dienstkonto, Anmeldedaten, SSH-Schlüssel und HTTPS-Zertifikat an und startet den systemd-Dienst.
+4. Die angezeigte HTTPS-Adresse direkt im Browser öffnen. Das Zertifikat ist selbstsigniert. Vor dem Bestätigen der Browserwarnung den SHA-256-Fingerabdruck mit der Konsolenausgabe vergleichen. Mit **admin** und dem angezeigten Passwort anmelden. Kein SSH-Tunnel erforderlich.
+
+Den Zugriff auf TCP 8787 per Firewall auf das eigene Verwaltungsnetz beschränken. Keine öffentliche Portfreigabe einrichten. Das Passwort steht für root in /etc/pve-update-center.env. Der öffentliche SSH-Schlüssel wird am Ende angezeigt. Die Einrichtung der Zielcontainer folgt unten.
+
+**Updates** erfolgen über denselben Aufruf. Vorher laufende Aufträge abschließen lassen, da der Dienst neu startet. Die Datenbank, Zugangsdaten und SSH-Schlüssel bleiben erhalten. Bei einer geänderten IP-Adresse oder weniger als 30 Tagen Restlaufzeit ersetzt der Installer das Zertifikat. Den Aufruf vor Ablauf des ein Jahr gültigen Zertifikats erneut ausführen. Beim Wechsel von einer bisherigen Installation mit SSH-Tunnel erfolgt der Zugriff anschließend direkt per HTTPS.
 
 ## Zielcontainer verbinden
 

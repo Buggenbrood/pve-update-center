@@ -13,6 +13,7 @@ WorkingDirectory=/var/lib/pve-update-center
 EnvironmentFile=/etc/pve-update-center.env
 ExecStart=/usr/bin/python3 -B /opt/pve-update-center/center.py
 Restart=on-failure
+RestartSec=10
 UMask=0077
 
 [Install]
