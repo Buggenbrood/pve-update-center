@@ -122,3 +122,14 @@ class CenterTest(unittest.TestCase):
             self.assertIn("id &amp;&amp; hostname", html)
             self.assertIn("known_hosts", html)
             self.assertIn('href="/new"', html)
+
+    def test_apt_guide(self):
+        import subprocess
+        import html
+        page = c.page(self.db, "/anleitung")
+        self.assertIn(html.escape(c.APT_SETUP), page)
+        self.assertIn("sudo -n /usr/local/sbin/pve-center-upgrade", page)
+        self.assertNotIn("apt-get", c.editor())
+        subprocess.run(["sh", "-n"], input=c.APT_SETUP, text=True, check=True)
+        for part in (c.APT_SETUP, c.APT_SETUP.split("<<'SCRIPT'")[1].split("\nSCRIPT")[0]):
+            subprocess.run(["sh", "-n"], input=part.split("\n", 1)[1], text=True, check=True)

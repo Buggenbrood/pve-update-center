@@ -191,7 +191,7 @@ def editor(s=None):
     placeholder="updates@192.168.1.101" value="{escape(data['target'])}"></label>
     <label>SSH-Port<input type=number name=port min=1 max=65535 required value="{data['port']}"></label>
     <label>Befehl im Container<textarea required name=command maxlength=4096 rows=4
-    placeholder="apt-get update &amp;&amp; apt-get upgrade -y">{escape(data['command'])}</textarea></label>
+    placeholder="id &amp;&amp; hostname">{escape(data['command'])}</textarea></label>
     <label>Intervall in Stunden · 0 für manuell
     <input name=hours type=number min=0 max=8760 required value="{data['hours']}"></label>
     <p>Der erste automatische Lauf startet nach dem gewählten Intervall.</p>
@@ -275,6 +275,36 @@ def request_update(action):
 PUBLIC_KEY = Path("/etc/pve-update-center/id_ed25519.pub")
 
 
+APT_SETUP = r'''sh <<'SETUP'
+#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Als root im Ziel-LXC ausführen."; exit 1; }
+id updates >/dev/null
+cd /
+if ! command -v visudo >/dev/null; then
+    apt-get update
+    apt-get install -y sudo
+fi
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/upgrade" <<'SCRIPT'
+#!/bin/sh
+set -eu
+cd /
+export DEBIAN_FRONTEND=noninteractive
+/usr/bin/apt-get -o APT::Update::Error-Mode=any update
+/usr/bin/apt-get -y upgrade
+SCRIPT
+echo 'updates ALL=(root) NOPASSWD: /usr/local/sbin/pve-center-upgrade ""' > "$tmp/rule"
+visudo -cf "$tmp/rule"
+install -D -o root -g root -m 0755 "$tmp/upgrade" /usr/local/sbin/pve-center-upgrade
+install -o root -g root -m 0440 "$tmp/rule" /etc/sudoers.d/pve-center-upgrade
+visudo -c
+runuser -u updates -- sudo -n -l /usr/local/sbin/pve-center-upgrade
+SETUP'''
+
+
 def guide():
     try:
         parts = PUBLIC_KEY.read_text().split()
@@ -337,12 +367,25 @@ def guide():
     <p>Wähle <strong>Speichern</strong>, dann <strong>Jetzt starten</strong>. Öffne unter
     <strong>Protokolle</strong> den neuesten Lauf. Prüfe, ob Exit-Code 0, Benutzer
     <code>updates</code> und der erwartete Hostname erscheinen.</p>
-    <p>Ersetze unter <strong>Bearbeiten</strong> den Testbefehl durch deinen
-    nicht interaktiven Update-Befehl. Der neue Benutzer hat keine Administratorrechte.
-    Für Systemupdates kannst du gezielt ein festes, root-eigenes Update-Skript über
-    sudo freigeben. Teste den echten Befehl zunächst manuell und prüfe das Protokoll.
-    Mit <strong>24</strong> startet der erste automatische Lauf 24 Stunden nach dem Speichern.</p></article>
+    <p>Der Benutzer <code>updates</code> hat keine Administratorrechte. Für Debian-Paketupdates
+    richte zunächst die folgende Freigabe ein.</p></article>
+    <article id="apt"><small>6 · Ziel-LXC · Optional</small><h2>Debian-Paketupdates erlauben</h2>
+    <p>Führe diesen Block einmal als <strong>root in der Konsole des Ziel-LXC</strong> aus.
+    Er installiert bei Bedarf sudo und erlaubt dem Konto <code>updates</code>, ausschließlich
+    das angegebene Update-Skript ohne Argumente als root aufzurufen. Er ersetzt die Dateien
+    <code>pve-center-upgrade</code> unter /usr/local/sbin und /etc/sudoers.d.
+    Die Einrichtung startet noch kein Upgrade.</p>
+    <pre>{escape(APT_SETUP)}</pre>
+    <p>Prüfe, dass die Einrichtung ohne Fehler endet. Trage dann unter
+    <strong>Bearbeiten → Befehl im Container</strong> diese eine Zeile ein:</p>
+    <pre>sudo -n /usr/local/sbin/pve-center-upgrade</pre>
+    <p>Prüfe dein Backup. Speichere zunächst mit Intervall 0 und wähle <strong>Jetzt starten</strong>.
+    Dabei werden Pakete aktualisiert und Dienste können neu starten. Prüfe das Protokoll.
+    Mit Intervall 24 startet der erste automatische Lauf 24 Stunden nach dem Speichern.</p></article>
     <article><h2>Wenn der Test fehlschlägt</h2>
+    <details><summary>APT · Could not open lock file (13: Permission denied)</summary>
+    <p>Dem SSH-Benutzer fehlen Schreibrechte. Richte die <a href="#apt">Freigabe aus Schritt 6</a>
+    ein und ersetze den bisherigen APT-Befehl. Lösche keine Sperrdateien.</p></details>
     <details><summary>Permission denied (publickey)</summary><p>Prüfe Benutzername,
     Dateirechte und den öffentlichen Schlüssel in authorized_keys aus Schritt 2.</p></details>
     <details><summary>Host key verification failed</summary><p>Vergleiche Adresse,
