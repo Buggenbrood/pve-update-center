@@ -30,17 +30,14 @@ def report(message, latest="", busy=False):
 
 
 def github(path, raw=False):
-    token = CONFIG / "github.token"
     headers = {"User-Agent": "pve-update-center", "Accept": "application/vnd.github.raw+json"
                if raw else "application/vnd.github+json"}
-    if token.is_file():
-        headers["Authorization"] = "Bearer " + token.read_text().strip()
     conn = http.client.HTTPSConnection("api.github.com", timeout=15)
     try:
         conn.request("GET", "/repos/Buggenbrood/pve-update-center/" + path, headers=headers)
         response = conn.getresponse()
         if response.status != 200:
-            raise UpdateError(f"GitHub HTTP {response.status} · Token und Leserechte prüfen.")
+            raise UpdateError(f"GitHub HTTP {response.status} · Bitte später erneut versuchen.")
         data = response.read(2_000_001)
         if not data or len(data) > 2_000_000:
             raise UpdateError("Unerwartete Dateigröße.")

@@ -56,15 +56,6 @@ if ! id pve-update >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /var/lib/pve-update-center --shell /usr/sbin/nologin pve-update
 fi
 install -d -m 0750 -g pve-update "$cfg"
-if [[ ${1:-} != --from-pve ]]; then
-    read -rsp "GitHub-Lesetoken für Selbstupdates (Enter behält bisherigen Stand): " gh_token
-    echo
-    if [[ -n $gh_token ]]; then
-        printf '%s\n' "$gh_token" > "$cfg/github.token"
-        chmod 600 "$cfg/github.token"
-    fi
-    unset gh_token
-fi
 if [[ ! -f $envfile ]]; then
     password=$(openssl rand -hex 16)
     printf 'CENTER_PASSWORD=%s\n' "$password" > "$envfile"

@@ -30,21 +30,18 @@ pct(){
     if [[ ${4:-} == chpasswd ]]; then
         read -r line
         [[ $line == root:test-password-123 ]]
-    elif [[ $* == *github.token* ]]; then
-        read -r line
-        [[ $line == example-token ]]
     fi
 }
 export -f git ip pvesh pvesm pveam pct
 if printf '111\n' | bash create-lxc.sh; then exit 1; fi
 printf '\n\n\n\n\n\nn\n' | bash create-lxc.sh
 [[ ! -e calls ]]
-printf '\n\n\n\n\n\nj\ntest-password-123\ntest-password-123\nexample-token\n' | bash create-lxc.sh
+printf '\n\n\n\n\n\nj\ntest-password-123\ntest-password-123\n' | bash create-lxc.sh
 grep -q '^download local debian-12-standard' calls
 grep -q '^create 105 .*--unprivileged 1 .*--rootfs local-lvm:8 .*bridge=vmbr0,ip=dhcp' calls
 grep -q '^exec 105 -- bash /root/pve-update-setup/install.sh --from-pve' calls
-printf '110\nmy-lxc\n\n\n\n192.168.1.80/24\n192.168.1.1\nj\ntest-password-123\ntest-password-123\nexample-token\n' | bash create-lxc.sh
+printf '110\nmy-lxc\n\n\n\n192.168.1.80/24\n192.168.1.1\nj\ntest-password-123\ntest-password-123\n' | bash create-lxc.sh
 grep -q '^create 110 .*ip=192.168.1.80/24,gw=192.168.1.1' calls
 grep -q '^exec 105 -- chpasswd' calls
-if grep -Eq 'test-password-123|example-token' calls; then exit 1; fi
+if grep -Eq 'test-password-123|github.token' calls; then exit 1; fi
 echo "Host wizard OK"

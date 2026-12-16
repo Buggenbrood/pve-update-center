@@ -68,8 +68,6 @@ while true; do
     echo "Zu kurz oder nicht identisch. Bitte erneut eingeben."
 done
 unset repeat
-read -rsp "GitHub-Lesetoken für spätere Selbstupdates (Enter zum Überspringen): " gh_token
-echo
 
 echo "[1/3] Debian-Template vorbereiten"
 pveam update
@@ -99,10 +97,6 @@ for attempt in {1..60}; do
 done
 [[ $ready == yes ]] || fail "Kein IPv4-Netz mit Standardroute nach 120 Sekunden."
 
-if [[ -n $gh_token ]]; then
-    printf '%s\n' "$gh_token" | pct exec "$ct" -- sh -ec 'umask 077; mkdir -p /etc/pve-update-center; cat > /etc/pve-update-center/github.token; test -s /etc/pve-update-center/github.token'
-fi
-unset gh_token
 
 echo "[3/3] Update-Center in CT $ct installieren"
 stage=/root/pve-update-setup

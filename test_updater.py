@@ -67,3 +67,16 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(u.UpdateError, "Später"):
                 u.update(self.latest)
         self.assertEqual(self.current.resolve(), self.old)
+
+
+class PublicRepositoryTest(unittest.TestCase):
+    @patch.object(u.http.client, "HTTPSConnection")
+    def test_public_download_ignores_old_token(self, connection):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(u, "CONFIG", Path(tmp)):
+            (Path(tmp) / "github.token").write_text("obsolete")
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b"data"
+            self.assertEqual(u.github("commits/main"), b"data")
+            headers = connection.return_value.request.call_args.kwargs["headers"]
+            self.assertNotIn("Authorization", headers)

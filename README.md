@@ -10,7 +10,7 @@ Auf dem gewünschten PVE-Knoten als root unter **Shell** einfügen. Dieser Aufru
 (set -e; command -v git >/dev/null || { apt-get update && apt-get install -y git ca-certificates; }; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/create-lxc.sh")
 ```
 
-Der Aufruf installiert Git und CA-Zertifikate auf dem Host, falls Git fehlt. Bei GitHub den Benutzernamen und als Passwort ein Token mit lesendem Zugriff auf den Inhalt des privaten Repositorys eingeben. Der temporäre Checkout von main wird beim Beenden entfernt. Der Installer überträgt nur die Programm- und Installationsdateien, keine Git-Konfiguration.
+Der Aufruf installiert Git und CA-Zertifikate auf dem Host, falls Git fehlt. Das öffentliche Repository lässt sich ohne Anmeldung herunterladen. Der temporäre Checkout von main wird beim Beenden entfernt. Der Installer überträgt nur die Programm- und Installationsdateien, keine Git-Konfiguration.
 
 - Freie CT-ID, Hostname, aktive Speicher für Container und Templates sowie Linux-Bridge auswählen.
 - DHCP mit fester Zuordnung oder freie statische IPv4-Adresse mit Präfix und Gateway wählen. Host und Container benötigen Internetzugang und funktionierendes DNS.
@@ -27,7 +27,7 @@ In der Proxmox-Konsole **im eigenen Management-LXC** als root diesen Aufruf einf
 (set -e; apt-get update; apt-get install -y git ca-certificates; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/install.sh")
 ```
 
-Git lädt den aktuellen Stand von main. Bei einem privaten Repository als Username den GitHub-Namen und als Password ein GitHub-Token mit Lesezugriff auf den Repository-Inhalt eingeben. Für die optionale Selbstaktualisierung folgt später eine separate Token-Abfrage. Der temporäre Checkout wird anschließend gelöscht.
+Git lädt den aktuellen Stand von main ohne Anmeldung. Der temporäre Checkout wird anschließend gelöscht.
 
 1. Der Assistent installiert fehlende Pakete und testet die Anwendung.
 2. Die gewünschte lokale IPv4-Adresse auswählen oder die Vorgabe mit Enter übernehmen und bestätigen.
@@ -42,7 +42,7 @@ Den Zugriff auf TCP 8787 per Firewall auf das eigene Verwaltungsnetz beschränke
 
 Bei bestehenden Installationen den Installer im Management-LXC einmal wie oben ausführen. Wer sich noch nicht an dessen Konsole anmelden kann, verwendet in der PVE-Shell `pct enter CTID` mit der eigenen Container-ID und setzt **im Container** mit `passwd root` ein Passwort. Der Installer für bestehende Container verändert das Root-Passwort nicht.
 
-Der Installer fragt zusätzlich verdeckt nach einem GitHub-Lesetoken. Für das private Repository ein Fine-grained Personal Access Token nur für dieses Repository mit **Contents → Read-only** verwenden. Enter überspringt die Einrichtung oder behält ein vorhandenes Token. Die Git-Anmeldung für den Download wird nicht automatisch gespeichert. Das Update-Token liegt im Management-LXC in /etc/pve-update-center/github.token (root, 0600). Zum Ersetzen den Installer erneut ausführen. Ohne Token ist die Prüfung bei einem privaten Repository nicht möglich.
+Die Selbstaktualisierung ruft das öffentliche Repository ohne GitHub-Token ab. Bei einer älteren Installation mit hinterlegtem Token den Installer im LXC einmal erneut ausführen, um auch den separaten Update-Dienst zu ersetzen. Die Datei /etc/pve-update-center/github.token wird danach ignoriert. Ein ausschließlich dafür erstelltes Token kann anschließend auf GitHub widerrufen werden.
 
 1. Im Dashboard **System → Nach Updates suchen** wählen. Der Dienst vergleicht den installierten Commit mit main.
 2. Den angebotenen Commit ansehen und **Update installieren** wählen. Wurde main zwischenzeitlich geändert, erneut prüfen.
