@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+body{background:#f2f5f8;color:#182d42;font:16px/1.5 system-ui;max-width:1020px;margin:auto;padding:28px 5%;overflow-wrap:anywhere}
+nav{border-bottom:1px solid #d5dfe6;padding-bottom:22px;color:#586e81;margin-bottom:26px}
+nav a{color:#172e47;font-size:19px}
+a{color:#006e69;text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}
+article{background:white;border:1px solid #dbe3eb;padding:24px;border-radius:16px;margin:18px 0;box-shadow:0 3px 8px #18355306}
+header,footer,section{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header,section{justify-content:space-between}
+section{padding:24px 0;color:#52687d;font-size:14px}
+strong{display:block;color:#182d42;font-size:16px;margin-top:4px}
+footer{padding-top:16px;border-top:1px solid #edf1f4}
+footer form{margin-left:auto}
+h1,h2{margin:8px 0;font-weight:650;letter-spacing:-.03em}
+h2{font-size:22px}
+small,b{background:#edf2f7;color:#496176;font:600 14px system-ui;border-radius:18px;padding:5px 12px;vertical-align:middle}
+.Erfolgreich{background:#dcf7ed;color:#00634b}
+.Fehler,.Zeitlimit,.Abgebrochen{background:#ffe5de;color:#9e361c}
+.Läuft,.Wartet{background:#fff0ce;color:#845400}
+button,.primary{display:inline-block;background:#006e69;color:white;border:0;border-radius:9px;padding:11px 16px;font:600 15px system-ui;cursor:pointer}
+button:hover,.primary:hover{background:#00514d}
+button:disabled{opacity:.5}
+input,textarea{display:block;width:100%;padding:12px;border:1px solid #acbcc9;border-radius:8px;margin:6px 0 20px;font-size:16px}
+pre{white-space:pre-wrap;background:#112437;color:#daeee8;padding:22px;border-radius:12px}

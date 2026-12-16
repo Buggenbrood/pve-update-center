@@ -1,0 +1,288 @@
+import base64
+import os
+import re
+import secrets
+import signal
+import sqlite3
+import subprocess
+import threading
+import time
+import traceback
+from datetime import datetime
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs
+
+DB = Path("center.sqlite")
+PCT = "/usr/sbin/pct"
+TOKEN = secrets.token_hex(32)
+HOST = "127.0.0.1"
+PORT = 8787
+wake = threading.Event()
+
+
+def connect():
+    db = sqlite3.connect(DB, timeout=10, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def initialize(db):
+    db.executescript("""
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS services(
+      id INTEGER PRIMARY KEY, name TEXT UNIQUE, ct INTEGER, command TEXT,
+      hours INTEGER, due INTEGER);
+    CREATE TABLE IF NOT EXISTS runs(
+      id INTEGER PRIMARY KEY, service INTEGER, command TEXT, started INTEGER,
+      finished INTEGER, status TEXT, code INTEGER, output TEXT DEFAULT '');
+    CREATE INDEX IF NOT EXISTS history ON runs(service,id);
+    CREATE UNIQUE INDEX IF NOT EXISTS busy ON runs(service) WHERE finished IS NULL;
+    UPDATE runs SET status='Abgebrochen', finished=unixepoch()
+      WHERE finished IS NULL AND status='Läuft';
+    """)
+
+
+def change(db, form):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        action = form["action"]
+        if action in ("add", "edit"):
+            name, cmd = form["name"].strip(), form["command"].strip()
+            ct, hours = int(form["ct"]), int(form["hours"])
+            if not (100 <= ct <= 999999999 and 0 <= hours <= 8760
+                    and 0 < len(name) <= 80 and 0 < len(cmd) <= 4096
+                    and "\0" not in cmd):
+                raise ValueError
+            due = int(time.time()) + hours * 3600 if hours else None
+            if action == "add":
+                db.execute("INSERT INTO services VALUES(NULL,?,?,?,?,?)",
+                           (name, ct, cmd, hours, due))
+            else:
+                db.execute("""UPDATE services SET name=?,command=?,hours=?,due=?
+                              WHERE id=? AND ct=?""",
+                           (name, cmd, hours, due, int(form["id"]), ct))
+        elif action == "run":
+            db.execute("""INSERT INTO runs(service,command,status)
+                          SELECT id,command,'Wartet' FROM services WHERE id=?""",
+                       (int(form["id"]),))
+        else:
+            raise ValueError
+        if not db.execute("SELECT changes()").fetchone()[0]:
+            raise ValueError
+        db.commit()
+        wake.set()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def claim(db):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""INSERT OR IGNORE INTO runs(service,command,status)
+                      SELECT id,command,'Wartet' FROM services WHERE due<=unixepoch()""")
+        job = db.execute("""SELECT r.id,r.command,s.ct,s.id AS sid
+                            FROM runs r JOIN services s ON s.id=r.service
+                            WHERE status='Wartet' ORDER BY r.id LIMIT 1""").fetchone()
+        if job:
+            db.execute("UPDATE runs SET started=unixepoch(),status='Läuft' WHERE id=?",
+                       (job["id"],))
+            db.execute("""UPDATE services SET due=unixepoch()+hours*3600
+                          WHERE id=? AND due<=unixepoch()""", (job["sid"],))
+        return job
+
+
+def execute(db, job, timeout=3600):
+    rid = job["id"]
+    code = None
+    status = "Fehler"
+    note = ""
+    try:
+        with subprocess.Popen([PCT, "exec", str(job["ct"]), "--", "/bin/sh",
+                               "-c", job["command"]], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              start_new_session=True) as proc:
+            try:
+                output, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                os.killpg(proc.pid, signal.SIGKILL)
+                output = exc.output or b""
+                status = "Zeitlimit"
+                note = "\npct beendet. Prozess im Container prüfen."
+            else:
+                code = proc.returncode
+                if code == 0:
+                    status = "Erfolgreich"
+        log = output.decode(errors="replace") + note
+    except Exception as exc:
+        log = str(exc)
+    db.execute("""UPDATE runs SET finished=unixepoch(),status=?,code=?,output=?
+                  WHERE id=?""", (status, code, log, rid))
+
+
+def worker():
+    db = connect()
+    while True:
+        try:
+            wake.clear()
+            job = claim(db)
+            if job:
+                execute(db, job)
+                continue
+        except Exception:
+            traceback.print_exc()
+        wake.wait(15)
+
+
+def stamp(value):
+    return datetime.fromtimestamp(value).strftime("%d.%m.%Y · %H:%M:%S") if value else "–"
+
+
+def form_start(action, sid=""):
+    return f"""<form method="post" action="/">
+    <input type=hidden name=token value="{TOKEN}">
+    <input type=hidden name=action value="{action}">
+    <input type=hidden name=id value="{sid}">"""
+
+
+def editor(s=None):
+    data = s or dict(id="", name="", ct="", command="", hours=0)
+    return form_start("edit" if s else "add", data["id"]) + f"""
+    <label>Dienstname<input name=name required maxlength=80 value="{escape(data['name'])}"></label>
+    <label>Container-ID<input name=ct type=number min=100 max=999999999 required
+    value="{data['ct']}" {'readonly' if s else ''}></label>
+    <label>Befehl im Container<textarea required name=command maxlength=4096 rows=4
+    placeholder="apt-get update &amp;&amp; apt-get upgrade -y">{escape(data['command'])}</textarea></label>
+    <label>Intervall in Stunden · 0 für manuell
+    <input name=hours type=number min=0 max=8760 required value="{data['hours']}"></label>
+    <p>Der erste automatische Lauf startet nach dem gewählten Intervall.</p>
+    <button>Speichern</button></form>"""
+
+
+def dashboard(db):
+    rows = db.execute("""SELECT s.*,r.status,r.started,
+        (SELECT max(finished) FROM runs WHERE service=s.id AND status='Erfolgreich') AS success
+        FROM services s LEFT JOIN runs r ON r.id=(
+        SELECT max(id) FROM runs WHERE service=s.id)
+        ORDER BY s.name COLLATE NOCASE""").fetchall()
+    html = f"""<header><h1>Dienste <small>{len(rows)}</small></h1>
+    <a class=primary href="/new">+ Dienst hinzufügen</a></header>"""
+    if not rows:
+        return html + "<article>Noch keine Dienste eingerichtet. Lege deinen ersten LXC-Dienst an.</article>"
+    for s in rows:
+        sid = s["id"]
+        status = s["status"] or "Noch kein Lauf"
+        busy = status in ("Wartet", "Läuft")
+        schedule = f"Alle {s['hours']} Std." if s["hours"] else "Manuell"
+        html += f"""<article><header><h2>{escape(s['name'])} <small>LXC {s['ct']}</small></h2>
+        <b class="{status}">{status}</b></header>
+        <section><div>Letzter Erfolg<strong>{stamp(s['success'])}</strong></div>
+        <div>Letzter Start<strong>{stamp(s['started'])}</strong></div>
+        <div>Nächster Lauf · {schedule}<strong>{stamp(s['due'])}</strong></div></section>
+        <footer><a href="/logs/{sid}">Protokolle</a><a href="/edit/{sid}">Bearbeiten</a>
+        {form_start('run',sid)}<button {'disabled' if busy else ''}>Jetzt starten</button></form>
+        </footer></article>"""
+    return html
+
+
+def page(db, path):
+    if path == "/":
+        body = dashboard(db)
+    elif path == "/new":
+        body = "<h1>Dienst hinzufügen</h1><article>" + editor() + "</article>"
+    else:
+        match = re.fullmatch(r"/(logs|edit|run)/([0-9]{1,18})", path)
+        if not match:
+            return None
+        mode, sid = match.groups()
+        if mode == "run":
+            r = db.execute("SELECT * FROM runs WHERE id=?", (sid,)).fetchone()
+            if not r:
+                return None
+            body = f"""<a href="/logs/{r['service']}">← Alle Läufe</a>
+            <h1>Lauf #{sid} · {r['status']}</h1>
+            {stamp(r['started'])} bis {stamp(r['finished'])} · Exit-Code {r['code'] if r['code'] is not None else '–'}
+            <pre>$ {escape(r['command'])}\n\n{escape(r['output'])}</pre>"""
+        else:
+            s = db.execute("SELECT * FROM services WHERE id=?", (sid,)).fetchone()
+            if not s:
+                return None
+            body = f"<h1>{escape(s['name'])} · LXC {s['ct']}</h1><article>"
+            if mode == "edit":
+                body += editor(s)
+            else:
+                runs = db.execute("SELECT id,status,started FROM runs WHERE service=? ORDER BY id DESC", (sid,))
+                body += "".join(f"""<p><a href="/run/{r['id']}">#{r['id']} · {stamp(r['started'])} · {r['status']} →</a></p>""" for r in runs) or "Noch keine Läufe."
+            body += "</article>"
+    refresh = '<meta http-equiv="refresh" content="15">' if path == "/" else ""
+    return f"""<!doctype html><html lang=de><meta charset=utf-8>
+    <meta name=viewport content="width=device-width, initial-scale=1">{refresh}
+    <title>PVE Update-Center</title><style>{STYLE}</style>
+    <nav><a href="/">▦ &nbsp; PVE Update-Center</a> &nbsp; / &nbsp; Dashboard</nav>{body}</html>"""
+
+
+STYLE = Path(__file__).with_name("style.css").read_text()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def handle_request(self, post=False):
+        if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
+            return self.send_error(403)
+        if not secrets.compare_digest(self.headers.get("Authorization", "").encode(), AUTH):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="PVE"')
+            self.end_headers()
+            return
+        db = connect()
+        try:
+            if post:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 65536 or self.path != "/":
+                    return self.send_error(400)
+                fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=12)
+                form = {k: v[0] for k, v in fields.items()}
+                if form.get("token") != TOKEN:
+                    return self.send_error(403)
+                change(db, form)
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
+            content = page(db, self.path)
+            if content is None:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
+            self.end_headers()
+            self.wfile.write(content.encode())
+        except sqlite3.IntegrityError:
+            self.send_error(409, "Name vergeben oder Lauf bereits geplant")
+        except (ValueError, KeyError, OverflowError):
+            self.send_error(400, "Eingaben pruefen")
+        finally:
+            db.close()
+
+    def do_GET(self):
+        self.handle_request()
+
+    def do_POST(self):
+        self.handle_request(True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    password = os.environ.pop("CENTER_PASSWORD")
+    if len(password) < 16:
+        raise SystemExit("Mindestens 16 Zeichen erforderlich")
+    AUTH = b"Basic " + base64.b64encode(("admin:" + password).encode())
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    initial = connect()
+    initialize(initial)
+    initial.close()
+    threading.Thread(target=worker, daemon=True).start()
+    server.serve_forever()

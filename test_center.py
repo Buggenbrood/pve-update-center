@@ -1,0 +1,73 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+import center as c
+
+
+class CenterTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        c.initialize(self.db)
+        self.form = dict(action="add", name="Web", hours="24", ct="101", command="echo foo")
+        c.change(self.db, self.form)
+
+    def test_schedule(self):
+        self.assertIsNone(c.claim(self.db))
+        self.db.execute("UPDATE services SET due=1")
+        job = c.claim(self.db)
+        self.assertEqual(job["ct"], 101)
+        with self.assertRaises(sqlite3.IntegrityError):
+            c.change(self.db, dict(action="run", id="1"))
+        c.initialize(self.db)
+        self.assertIn("Abgebrochen", c.page(self.db, "/"))
+        self.assertIsNone(c.claim(self.db))
+
+    def test_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = c.PCT
+            self.addCleanup(setattr, c, "PCT", old)
+            c.PCT = str(Path(tmp) / "pct")
+            for code in (0, 7):
+                Path(c.PCT).write_text('#!/bin/sh\necho "$@"\necho "<bad>" >&2\nexit %s\n' % code)
+                Path(c.PCT).chmod(0o700)
+                c.change(self.db, dict(action="run", id="1"))
+                c.execute(self.db, c.claim(self.db))
+                run = self.db.execute("SELECT * FROM runs ORDER BY id DESC").fetchone()
+                self.assertEqual(run["code"], code)
+                self.assertIn("exec 101 -- /bin/sh -c echo foo", run["output"])
+            self.assertIn("&lt;bad&gt;", c.page(self.db, "/run/2"))
+            self.assertIn("Fehler", c.page(self.db, "/"))
+            self.assertNotIn("Letzter Erfolg<strong>–", c.page(self.db, "/"))
+
+    def test_editor(self):
+        with self.assertRaises(ValueError):
+            c.change(self.db, dict(self.form, ct="101; ls"))
+        c.change(self.db, dict(self.form, action="edit", id="1", hours="0", name="<Web>"))
+        self.assertIn("&lt;Web&gt;", c.page(self.db, "/edit/1"))
+        self.assertIn("Manuell", c.page(self.db, "/"))
+
+    def test_http(self):
+        import io
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c, "DB", Path(tmp)/"db"), patch.object(c, "AUTH", b"Basic abc", create=True):
+            db = c.connect()
+            c.initialize(db)
+            db.close()
+            def request(method="GET", auth=True, body=""):
+                class Connection:
+                    output = io.BytesIO()
+                    sendall = output.write
+
+                    def makefile(self, *args):
+                        headers = "Authorization: Basic abc\r\n" if auth else ""
+                        return io.BytesIO((f"{method} / HTTP/1.0\r\nHost: localhost:8787\r\n{headers}Content-Length: {len(body)}\r\n\r\n"+body).encode())
+                c.Handler(Connection(), ("local", 0), None)
+                return Connection.output.getvalue()
+            self.assertIn(b"401 Unauthorized", request(auth=False))
+            fields = "action=add&name=Example&ct=123&command=true&hours=0"
+            self.assertIn(b"403 Forbidden", request("POST", body=fields))
+            self.assertIn(b"303 See Other", request("POST", body=fields+"&token="+c.TOKEN))
+            self.assertIn(b"Example", request())

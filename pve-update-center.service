@@ -1,0 +1,15 @@
+[Unit]
+Description=PVE Update-Center
+After=pve-cluster.service pve-guests.service
+
+[Service]
+StateDirectory=pve-update-center
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pve-update-center
+EnvironmentFile=/etc/pve-update-center.env
+ExecStart=/usr/bin/python3 -B /opt/pve-update-center/center.py
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
