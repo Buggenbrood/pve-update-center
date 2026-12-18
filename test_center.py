@@ -22,7 +22,7 @@ class CenterTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             c.change(self.db, dict(action="run", id="1"))
         c.initialize(self.db)
-        self.assertIn("Abgebrochen", c.page(self.db, "/"))
+        self.assertIn("Interrupted", c.page(self.db, "/"))
         self.assertIsNone(c.claim(self.db))
 
     def test_execution(self):
@@ -39,15 +39,15 @@ class CenterTest(unittest.TestCase):
                 self.assertEqual(run["code"], code)
                 self.assertIn("-p 22 -- updates@web.lan echo foo", run["output"])
             self.assertIn("&lt;bad&gt;", c.page(self.db, "/run/2"))
-            self.assertIn("Fehler", c.page(self.db, "/"))
-            self.assertNotIn("Letzter Erfolg<strong>–", c.page(self.db, "/"))
+            self.assertIn("Failed", c.page(self.db, "/"))
+            self.assertNotIn("Last success<strong>–", c.page(self.db, "/"))
 
     def test_editor(self):
         with self.assertRaises(ValueError):
             c.change(self.db, dict(self.form, ct="101; ls"))
         c.change(self.db, dict(self.form, action="edit", id="1", hours="0", name="<Web>"))
         self.assertIn("&lt;Web&gt;", c.page(self.db, "/edit/1"))
-        self.assertIn("Manuell", c.page(self.db, "/"))
+        self.assertIn("Manual", c.page(self.db, "/"))
 
     def test_http(self):
         import io
@@ -66,7 +66,7 @@ class CenterTest(unittest.TestCase):
                         return io.BytesIO((f"{method} {path} HTTP/1.0\r\nHost: localhost:8787\r\n{headers}Content-Length: {len(body)}\r\n\r\n"+body).encode())
                 c.Handler(Connection(), ("local", 0), None)
                 return Connection.output.getvalue()
-            self.assertIn(b"303 See Other", request(path="/anleitung"))
+            self.assertIn(b"303 See Other", request(path="/guide"))
             start = request()
             self.assertIn(b'action="/login"', start)
             self.assertNotIn(b"WWW-Authenticate", start)
@@ -77,7 +77,7 @@ class CenterTest(unittest.TestCase):
             login = request("POST", "/login", "username=admin&password=abc")
             self.assertIn(b"HttpOnly; SameSite=Strict", login)
             cookie = login.split(b"Set-Cookie: ")[1].split(b";")[0].decode()
-            self.assertIn(b"Ziel-LXC", request(path="/anleitung", cookie=cookie))
+            self.assertIn(b"Target LXC", request(path="/guide", cookie=cookie))
             fields = "action=add&name=Example&ct=123&target=updates@web.lan&port=22&command=true&hours=0"
             self.assertIn(b"403 Forbidden", request("POST", body=fields, cookie=cookie))
             fields += "&token=" + c.TOKEN
@@ -86,7 +86,7 @@ class CenterTest(unittest.TestCase):
             self.assertIn(b"Example", request(cookie=cookie))
             self.assertIn(b"303 See Other", request(path="/system"))
             with patch.object(c, "system_status", return_value={"message": "Test", "latest": "b"*40}):
-                self.assertIn(b"Update installieren", request(path="/system", cookie=cookie))
+                self.assertIn(b"Install update", request(path="/system", cookie=cookie))
             with patch.object(c, "request_update") as update:
                 self.assertIn(b"403 Forbidden", request("POST", "/system", "action=check", cookie))
                 update.assert_not_called()
@@ -97,7 +97,7 @@ class CenterTest(unittest.TestCase):
             self.assertIn(b"Max-Age=0", logout)
             self.assertNotIn(b"Example", request(cookie=cookie))
             c.sessions["expired"] = 0
-            self.assertIn(b'Anmelden', request(cookie=c.cookie_name+"=expired"))
+            self.assertIn(b'Sign in', request(cookie=c.cookie_name+"=expired"))
 
     def test_target_snapshot(self):
         for target in ("-oProxyCommand=x", "user@host;ls", "user@host extra"):
@@ -112,11 +112,11 @@ class CenterTest(unittest.TestCase):
     def test_guide(self):
         from unittest.mock import patch
         for path in ("/", "/new", "/edit/1"):
-            self.assertIn('href="/anleitung"', c.page(self.db, path))
+            self.assertIn('href="/guide"', c.page(self.db, path))
         with tempfile.TemporaryDirectory() as tmp, patch.object(c, "PUBLIC_KEY", Path(tmp)/"id_ed25519.pub"):
             self.assertIn("cat /etc/pve-update-center/id_ed25519.pub", c.guide())
             c.PUBLIC_KEY.write_text("ssh-ed25519 AAAAtest example<script>")
-            html = c.page(self.db, "/anleitung")
+            html = c.page(self.db, "/guide")
             self.assertIn("ssh-ed25519 AAAAtest", html)
             self.assertNotIn("<script>", html)
             self.assertIn("id &amp;&amp; hostname", html)
@@ -126,7 +126,7 @@ class CenterTest(unittest.TestCase):
     def test_apt_guide(self):
         import subprocess
         import html
-        page = c.page(self.db, "/anleitung")
+        page = c.page(self.db, "/guide")
         self.assertIn(html.escape(c.APT_SETUP), page)
         self.assertIn("sudo -n /usr/local/sbin/pve-center-upgrade", page)
         self.assertNotIn("apt-get", c.editor())
@@ -138,11 +138,11 @@ class CenterTest(unittest.TestCase):
         import base64
         import hashlib
         import re
-        page = c.page(self.db, "/anleitung")
+        page = c.page(self.db, "/guide")
         steps = re.findall(r'<article class="(target|management)"[^>]*><small>(.*?)</small>', page)
         self.assertEqual(len(steps), 8)
         for number, (kind, label) in enumerate(steps, 1):
-            name = "Ziel-LXC" if kind == "target" else "Management-LXC"
+            name = "Target LXC" if kind == "target" else "Management LXC"
             self.assertTrue(label.startswith(f"{number} · {name}"))
             self.assertEqual(label.count("LXC"), 1)
         script = re.search(r'<script [^>]+>(.*?)</script>', page, re.S).group(1)
@@ -233,3 +233,17 @@ esac
                 self.assertEqual("--remove-orphans" in calls, bool(mode))
                 removals = [line for line in calls.splitlines() if line.startswith("image rm")]
                 self.assertEqual(removals, [] if fail else ["image rm --no-prune sha256:old"])
+
+    def test_english_history_and_legacy_updater(self):
+        from unittest.mock import patch
+        c.change(self.db, dict(action="run", id="1"))
+        self.assertIn("Queued", c.dashboard(self.db))
+        self.db.execute("UPDATE runs SET status='Erfolgreich', output='Originalausgabe', finished=1")
+        for path in ("/", "/logs/1", "/run/1"):
+            page = c.page(self.db, path)
+            self.assertIn("Successful", page)
+            self.assertNotIn("Erfolgreich", page)
+        self.assertIn("Originalausgabe", c.page(self.db, "/run/1"))
+        self.assertEqual(c.page(self.db, "/anleitung"), c.page(self.db, "/guide"))
+        with patch.object(c, "system_status", return_value={"message": "Eine neue Version ist verfügbar."}):
+            self.assertIn("A new version is available.", c.system_page())

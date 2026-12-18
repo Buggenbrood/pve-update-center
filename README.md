@@ -1,6 +1,6 @@
 # PVE Update-Center
 
-Manage Linux package upgrades and application updates from a dedicated, unprivileged Debian LXC. The dashboard connects directly to target containers over SSH, including across Proxmox nodes. It needs no Proxmox API token, host daemon or nested Docker engine. The UI is in German.
+Manage Linux package upgrades and application updates from a dedicated, unprivileged Debian LXC. The dashboard connects directly to target containers over SSH, including across Proxmox nodes. It needs no Proxmox API token, host daemon or nested Docker engine. The dashboard and setup guide are in English.
 
 ## Choose an update method
 
@@ -10,7 +10,7 @@ Manage Linux package upgrades and application updates from a dedicated, unprivil
 | Docker Compose | Pull images and recreate changed services in selected projects |
 | APT + Docker Compose | Run APT first, then Compose only if APT succeeds |
 | Community Scripts | Run the installed `/usr/bin/update` with `PHS_SILENT=1` |
-| Eigener Update-Befehl | Execute a custom non-interactive command |
+| Custom command | Execute a custom non-interactive command |
 
 The combined option upgrades the target LXC that hosts Docker. It does not upgrade the Proxmox hypervisor. For separate schedules and logs, create two services with different names and the same SSH target.
 
@@ -42,14 +42,14 @@ The dashboard password is separate from the Linux root password. Root can recove
 
 ## Connect a target LXC
 
-Open **Anleitung** in the dashboard. Orange steps run on the target and blue steps on the management LXC. Click a code block to copy it.
+Open **Guide** in the dashboard. Orange steps run on the target and blue steps on the management LXC. Click a code block to copy it.
 
 1. Start the target, install an SSH server and create a dedicated `updates` account. Allow SSH from the management LXC.
 2. Copy the public key from `/etc/pve-update-center/id_ed25519.pub` on the management LXC to the target account's `~/.ssh/authorized_keys`. Keep the private key on the management LXC.
 3. Read `/etc/ssh/ssh_host_ed25519_key.pub` through the trusted target console. In step 5 enter the target IP and port. Use the generated command on the management LXC to add the verified key to `/etc/pve-update-center/known_hosts`. For a nonstandard port the host field looks like `[192.168.1.101]:2222`.
-4. Select **Dienst hinzufügen**, enter a unique name, CT ID, SSH destination such as `updates@192.168.1.101` and port. Only the SSH destination and port determine where commands run. The CT ID is a label.
-5. Choose **Eigener Update-Befehl**, enter `id && hostname`, set the interval to 0 and save. Click **Jetzt starten** and check **Protokolle** for the expected user, hostname and exit code 0.
-6. Back up the target. In step 7 of the guide, run the relevant setup block as root on the target. Each block grants the `updates` user passwordless sudo for one fixed helper without arguments. Select the corresponding method under **Bearbeiten** and test manually before enabling a schedule.
+4. Select **Add service**, enter a unique name, CT ID, SSH destination such as `updates@192.168.1.101` and port. Only the SSH destination and port determine where commands run. The CT ID is a label.
+5. Choose **Custom command**, enter `id && hostname`, set the interval to 0 and save. Click **Run now** and check **Logs** for the expected user, hostname and exit code 0.
+6. Back up the target. In step 7 of the guide, run the relevant setup block as root on the target. Each block grants the `updates` user passwordless sudo for one fixed helper without arguments. Select the corresponding method under **Edit** and test manually before enabling a schedule.
 
 ## Docker Compose updates
 
@@ -99,7 +99,7 @@ Commands and combined output are stored in plaintext in `/var/lib/pve-update-cen
 
 ## Updating the dashboard
 
-Select **System → Nach Updates suchen**, review the offered commit and choose **Update installieren**. The separate updater checks main again, tests the downloaded application without root privileges and switches versions when no target job is running. Sign in again after restart. A failed HTTPS startup check triggers a switch back to the previous application files. This is not a database backup.
+Select **System → Check for updates**, review the offered commit and choose **Install update**. The separate updater checks main again, tests the downloaded application without root privileges and switches versions when no target job is running. Sign in again after restart. A failed HTTPS startup check triggers a switch back to the previous application files. This is not a database backup.
 
 Self-update covers the application, CSS, application tests and README. For system dependencies, systemd units, the updater itself and certificate renewal, rerun the existing-LXC installer after jobs finish. It preserves credentials, keys and the database. It renews the one-year certificate when fewer than 30 days remain or the IP changes. Older token-based installations should rerun the installer once. The public updater ignores `/etc/pve-update-center/github.token`.
 

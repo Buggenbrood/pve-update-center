@@ -14,9 +14,9 @@ footer form{margin-left:auto}
 h1,h2{margin:8px 0;font-weight:650;letter-spacing:-.03em}
 h2{font-size:22px}
 small,b{background:#edf2f7;color:#496176;font:600 14px system-ui;border-radius:18px;padding:5px 12px;vertical-align:middle}
-.Erfolgreich{background:#dcf7ed;color:#00634b}
-.Fehler,.Zeitlimit,.Abgebrochen{background:#ffe5de;color:#9e361c}
-.Läuft,.Wartet{background:#fff0ce;color:#845400}
+.Successful{background:#dcf7ed;color:#00634b}
+.Failed,.Timed-out,.Interrupted{background:#ffe5de;color:#9e361c}
+.Running,.Queued{background:#fff0ce;color:#845400}
 button,.primary{display:inline-block;background:#006e69;color:white;border:0;border-radius:9px;padding:11px 16px;font:600 15px system-ui;cursor:pointer}
 button:hover,.primary:hover{background:#00514d}
 button:disabled{opacity:.5}

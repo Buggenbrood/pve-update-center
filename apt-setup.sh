@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-[ "$(id -u)" = 0 ] || { echo "Als root im Ziel-LXC ausführen."; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "Run as root on the target LXC."; exit 1; }
 id updates >/dev/null
 cd /
 if ! command -v visudo >/dev/null; then

@@ -37,10 +37,10 @@ def github(path, raw=False):
         conn.request("GET", "/repos/Buggenbrood/pve-update-center/" + path, headers=headers)
         response = conn.getresponse()
         if response.status != 200:
-            raise UpdateError(f"GitHub HTTP {response.status} · Bitte später erneut versuchen.")
+            raise UpdateError(f"GitHub HTTP {response.status} · Try again later.")
         data = response.read(2_000_001)
         if not data or len(data) > 2_000_000:
-            raise UpdateError("Unerwartete Dateigröße.")
+            raise UpdateError("Unexpected file size.")
         return data
     finally:
         conn.close()
@@ -64,7 +64,7 @@ def restart():
         if result.returncode == 0 and b'action="/login"' in result.stdout:
             return
         time.sleep(1)
-    raise UpdateError("HTTPS-Startprüfung fehlgeschlagen.")
+    raise UpdateError("HTTPS startup check failed.")
 
 
 def activate(stage):
@@ -73,26 +73,26 @@ def activate(stage):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise UpdateError("Ein Dienst wird aktualisiert. Später erneut versuchen.")
+            raise UpdateError("A service update is running. Try again later.")
         switch(stage)
         try:
             restart()
         except Exception:
             switch(old)
             restart()
-            raise UpdateError("Start fehlgeschlagen. Vorherige Programmversion wiederhergestellt.")
+            raise UpdateError("Startup failed. Previous version restored.")
 
 
 def update(action):
     latest = json.loads(github("commits/main"))["sha"]
     if not SHA.fullmatch(latest):
-        raise UpdateError("Ungültige GitHub-Version.")
+        raise UpdateError("Invalid GitHub revision.")
     if latest == (CURRENT / "REVISION").read_text().strip():
-        return report("Das Update-Center ist aktuell.", latest)
+        return report("The dashboard is up to date.", latest)
     if action == "check":
-        return report("Eine neue Version ist verfügbar.", latest)
+        return report("A new version is available.", latest)
     if action != latest:
-        return report("main hat sich geändert. Bitte erneut prüfen.")
+        return report("The main branch has changed. Check again.")
     stage = Path(tempfile.mkdtemp(dir=BASE, prefix="release-"))
     try:
         for name in FILES:
@@ -104,7 +104,7 @@ def update(action):
                        cwd=stage, user="nobody", group="nogroup", extra_groups=[],
                        env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
         activate(stage)
-        report("Update erfolgreich installiert.", latest)
+        report("Update installed successfully.", latest)
     finally:
         if CURRENT.resolve() != stage:
             shutil.rmtree(stage)
@@ -116,14 +116,14 @@ def main():
         action = client.makefile("rb").readline(48).strip().decode("ascii")
         if action != "check" and not SHA.fullmatch(action):
             return
-        report("Prüfe GitHub …" if action == "check" else "Installation läuft …", busy=True)
+        report("Checking GitHub …" if action == "check" else "Installing update …", busy=True)
         client.sendall(b"OK")
     try:
         update(action)
     except UpdateError as error:
         report(str(error))
     except Exception:
-        report("Aktualisierung fehlgeschlagen. Siehe journalctl -u pve-center-updater.")
+        report("Update failed. See journalctl -u pve-center-updater.")
         raise
 
 

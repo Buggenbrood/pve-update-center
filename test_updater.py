@@ -50,12 +50,12 @@ class UpdateTests(unittest.TestCase):
         restart.assert_called_once()
         self.assertEqual((self.current / "REVISION").read_text(), self.latest)
         u.update("check")
-        self.assertIn("aktuell", self.status()["message"])
+        self.assertIn("up to date", self.status()["message"])
 
     @patch.object(u, "restart", side_effect=[RuntimeError(), None])
     @patch.object(u.subprocess, "run")
     def test_rollback(self, run, restart):
-        with self.assertRaisesRegex(u.UpdateError, "wiederhergestellt"):
+        with self.assertRaisesRegex(u.UpdateError, "restored"):
             u.update(self.latest)
         self.assertEqual(self.current.resolve(), self.old)
         self.assertEqual(restart.call_count, 2)
@@ -64,7 +64,7 @@ class UpdateTests(unittest.TestCase):
     def test_busy(self, run):
         with (self.base / "update.lock").open() as lock:
             u.fcntl.flock(lock, u.fcntl.LOCK_SH)
-            with self.assertRaisesRegex(u.UpdateError, "Später"):
+            with self.assertRaisesRegex(u.UpdateError, "Try again"):
                 u.update(self.latest)
         self.assertEqual(self.current.resolve(), self.old)
 
