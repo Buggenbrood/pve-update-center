@@ -1,107 +1,112 @@
 # PVE Update-Center
 
-Das Dashboard läuft in einem eigenen unprivilegierten Debian-LXC (Debian 12 oder neuer, systemd). Es erreicht die Zielcontainer direkt über SSH, auch über Knotengrenzen hinweg. Kein Dienst auf dem Proxmox-Host, kein Proxmox-API-Token und kein Nesting erforderlich.
+Manage Linux package upgrades and application updates from a dedicated, unprivileged Debian LXC. The dashboard connects directly to target containers over SSH, including across Proxmox nodes. It needs no Proxmox API token, host daemon or nested Docker engine. The UI is in German.
 
-## Neuer LXC direkt aus der Proxmox-Shell
+## Choose an update method
 
-Auf dem gewünschten PVE-Knoten als root unter **Shell** einfügen. Dieser Aufruf legt einen **neuen** Container an. Für Updates eines bestehenden Containers den nächsten Abschnitt verwenden.
+| Dashboard option | What runs on the target |
+| --- | --- |
+| APT | Refresh Debian package indexes and upgrade packages |
+| Docker Compose | Pull images and recreate changed services in selected projects |
+| APT + Docker Compose | Run APT first, then Compose only if APT succeeds |
+| Community Scripts | Run the installed `/usr/bin/update` with `PHS_SILENT=1` |
+| Eigener Update-Befehl | Execute a custom non-interactive command |
+
+The combined option upgrades the target LXC that hosts Docker. It does not upgrade the Proxmox hypervisor. For separate schedules and logs, create two services with different names and the same SSH target.
+
+## Install a new management LXC
+
+Run this as root in the **Proxmox node shell**. Each invocation creates a new container. For an existing installation, see [updating the dashboard](#updating-the-dashboard).
 
 ```bash
 (set -e; command -v git >/dev/null || { apt-get update && apt-get install -y git ca-certificates; }; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/create-lxc.sh")
 ```
 
-Der Aufruf installiert Git und CA-Zertifikate auf dem Host, falls Git fehlt. Das öffentliche Repository lässt sich ohne Anmeldung herunterladen. Der temporäre Checkout von main wird beim Beenden entfernt. Der Installer überträgt nur die Programm- und Installationsdateien, keine Git-Konfiguration.
+The wizard installs Git and CA certificates if Git is missing, downloads the public main branch and asks for a free CT ID, hostname, container storage, template storage and Linux bridge. Choose a static IPv4 address with gateway or reserve a DHCP lease. Both the node and the container need DNS and internet access.
 
-- Freie CT-ID, Hostname, aktive Speicher für Container und Templates sowie Linux-Bridge auswählen.
-- DHCP mit fester Zuordnung oder freie statische IPv4-Adresse mit Präfix und Gateway wählen. Host und Container benötigen Internetzugang und funktionierendes DNS.
-- Übersicht prüfen und mit **j** bestätigen. Der Assistent lädt bei Bedarf das Debian-12-Standardtemplate für amd64, erstellt den unprivilegierten LXC mit Autostart, 1 CPU-Kern, 1 GiB RAM, 512 MiB Swap und 8 GiB Speicher und startet die Installation darin.
-- Am Ende URL, Benutzer, Passwort und Zertifikatsfingerabdruck sichern. HTTPS-Port 8787 auf das Verwaltungsnetz beschränken. Für die Anbindung der Dienste siehe [Zielcontainer verbinden](#zielcontainer-verbinden).
+Confirm the configuration and enter the new container's root password twice (at least 12 characters). The wizard provisions Debian 12 amd64 with one CPU core, 1 GiB RAM, 512 MiB swap, 8 GiB storage and automatic startup. It transfers the application files without Git credentials. Root SSH login is not required.
 
-Zur Administration auf dem Host `pct enter CTID` verwenden. Der Assistent fragt das Root-Passwort für den neuen LXC zweimal verdeckt ab (mindestens 12 Zeichen). Es gilt für die Linux-Konsole des Containers. Das Dashboard erhält ein separates Passwort für admin. SSH-Root-Login wird nicht eingerichtet. Bei einem Fehler bleibt ein bereits erstellter Container erhalten. Nach Behebung der Ursache im Container `bash /root/pve-update-setup/install.sh` ausführen, sofern alle Dateien übertragen wurden. Andernfalls den folgenden Aufruf im Container nutzen. Den Host-Assistenten nur für neue Container verwenden.
+If setup fails after creation, the container is retained. Use `pct enter CTID` on the node. Once the files have been transferred, retry with `bash /root/pve-update-setup/install.sh` inside the container, or use the following installer.
 
-## Installation und Updates im bestehenden Management-LXC
+## Install in an existing management LXC
 
-In der Proxmox-Konsole **im eigenen Management-LXC** als root diesen Aufruf einfügen. Empfohlen wird ein frischer Debian-12- oder Debian-13-Container mit fester IPv4-Adresse, systemd und Internetzugang. Port 8787 muss frei oder bereits vom Update-Center belegt sein.
+Run as root **inside a dedicated Debian 12 or 13 LXC** with systemd. TCP port 8787 must be free or used by an existing installation.
 
 ```bash
 (set -e; apt-get update; apt-get install -y git ca-certificates; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; git clone --depth 1 -b main https://github.com/Buggenbrood/pve-update-center.git "$d"; bash "$d/install.sh")
 ```
 
-Git lädt den aktuellen Stand von main ohne Anmeldung. Der temporäre Checkout wird anschließend gelöscht.
+Choose the local IPv4 address and confirm. The installer installs dependencies, runs tests, creates a service account, SSH key pair and HTTPS certificate, then starts the systemd service. Keep the printed password and certificate fingerprint. Open the displayed HTTPS URL, verify the self-signed certificate fingerprint and sign in as `admin`. Restrict TCP 8787 to your management network. Do not expose it publicly.
 
-1. Der Assistent installiert fehlende Pakete und testet die Anwendung.
-2. Die gewünschte lokale IPv4-Adresse auswählen oder die Vorgabe mit Enter übernehmen und bestätigen.
-3. Der Installer legt Dienstkonto, Anmeldedaten, SSH-Schlüssel und HTTPS-Zertifikat an und startet den systemd-Dienst.
-4. Die angezeigte HTTPS-Adresse direkt im Browser öffnen. Das Zertifikat ist selbstsigniert. Vor dem Bestätigen der Browserwarnung den SHA-256-Fingerabdruck mit der Konsolenausgabe vergleichen. Mit **admin** und dem angezeigten Passwort anmelden. Kein SSH-Tunnel erforderlich.
+The dashboard password is separate from the Linux root password. Root can recover it from `/etc/pve-update-center.env`. Sessions use cookies and end after eight hours, logout or a service restart. To set a console password on an older deployment, run `pct enter CTID` on the node, then `passwd root` in the container.
 
-Den Zugriff auf TCP 8787 per Firewall auf das eigene Verwaltungsnetz beschränken. Keine öffentliche Portfreigabe einrichten. Das Passwort steht für root in /etc/pve-update-center.env. Der öffentliche SSH-Schlüssel wird am Ende angezeigt. Die Einrichtung der Zielcontainer folgt unten.
+## Connect a target LXC
 
-**Manuelle Updates** erfolgen über denselben Aufruf. Vorher laufende Aufträge abschließen lassen, da der Dienst neu startet. Die Datenbank, Zugangsdaten und SSH-Schlüssel bleiben erhalten. Bei einer geänderten IP-Adresse oder weniger als 30 Tagen Restlaufzeit ersetzt der Installer das Zertifikat. Den Aufruf vor Ablauf des ein Jahr gültigen Zertifikats erneut ausführen. Beim Wechsel von einer bisherigen Installation mit SSH-Tunnel erfolgt der Zugriff anschließend direkt per HTTPS.
+Open **Anleitung** in the dashboard. Orange steps run on the target and blue steps on the management LXC. Click a code block to copy it.
 
-## Selbstaktualisierung unter „System“
+1. Start the target, install an SSH server and create a dedicated `updates` account. Allow SSH from the management LXC.
+2. Copy the public key from `/etc/pve-update-center/id_ed25519.pub` on the management LXC to the target account's `~/.ssh/authorized_keys`. Keep the private key on the management LXC.
+3. Read `/etc/ssh/ssh_host_ed25519_key.pub` through the trusted target console. In step 5 enter the target IP and port. Use the generated command on the management LXC to add the verified key to `/etc/pve-update-center/known_hosts`. For a nonstandard port the host field looks like `[192.168.1.101]:2222`.
+4. Select **Dienst hinzufügen**, enter a unique name, CT ID, SSH destination such as `updates@192.168.1.101` and port. Only the SSH destination and port determine where commands run. The CT ID is a label.
+5. Choose **Eigener Update-Befehl**, enter `id && hostname`, set the interval to 0 and save. Click **Jetzt starten** and check **Protokolle** for the expected user, hostname and exit code 0.
+6. Back up the target. In step 7 of the guide, run the relevant setup block as root on the target. Each block grants the `updates` user passwordless sudo for one fixed helper without arguments. Select the corresponding method under **Bearbeiten** and test manually before enabling a schedule.
 
-Bei bestehenden Installationen den Installer im Management-LXC einmal wie oben ausführen. Wer sich noch nicht an dessen Konsole anmelden kann, verwendet in der PVE-Shell `pct enter CTID` mit der eigenen Container-ID und setzt **im Container** mit `passwd root` ein Passwort. Der Installer für bestehende Container verändert das Root-Passwort nicht.
+## Docker Compose updates
 
-Die Selbstaktualisierung ruft das öffentliche Repository ohne GitHub-Token ab. Bei einer älteren Installation mit hinterlegtem Token den Installer im LXC einmal erneut ausführen, um auch den separaten Update-Dienst zu ersetzen. Die Datei /etc/pve-update-center/github.token wird danach ignoriert. Ein ausschließlich dafür erstelltes Token kann anschließend auf GitHub widerrufen werden.
+For an existing dashboard, install the latest application update first. Use an existing Linux Docker host with Bash, Docker Engine and a recent Compose v2 plugin supporting `up --wait --wait-timeout`. The built-in setup targets Debian-based LXCs. Docker runs on the target only.
 
-1. Im Dashboard **System → Nach Updates suchen** wählen. Der Dienst vergleicht den installierten Commit mit main.
-2. Den angebotenen Commit ansehen und **Update installieren** wählen. Wurde main zwischenzeitlich geändert, erneut prüfen.
-3. Der separate Systemdienst lädt die Programmdateien dieses Commits, führt die Anwendungstests ohne Root-Rechte aus und wechselt die Version, sofern kein Containerauftrag läuft. Nach dem Neustart erneut anmelden und unter **System** das Ergebnis prüfen. Wenn die HTTPS-Prüfung fehlschlägt, wird auf die vorigen Programmdateien zurückgeschaltet. Das ist keine Datenbanksicherung.
+1. Run the **Docker Compose** block from step 7 on the target. For **APT + Docker Compose**, also run the APT block. No membership in the Docker group is required for the SSH user.
+2. As root, edit `/etc/pve-center-compose.list`. Enter one absolute project directory per line. Only list trusted, administrator-controlled projects. Protect the directories, Compose files, environment files and scripts from writes by the SSH user. Compose runs as root and can control the Docker host.
+3. Confirm that `docker compose ps` in each directory as root shows the intended project. Use the same project name, configuration and registry credentials as the original deployment. Avoid stacks that require additional CLI flags, custom profiles or multiple manually selected Compose files.
+4. Save the Docker method on the dashboard and run it manually. Review the log and verify application health before scheduling.
 
-Über die Oberfläche werden center.py, style.css, test_center.py und README.md aktualisiert. Für neue Systemabhängigkeiten, den privilegierten Update-Dienst, systemd-Units und Zertifikate weiterhin den Installer im LXC verwenden. Vorherige Programmversionen bleiben unter /opt/pve-update-center/release-* erhalten. Diagnose mit `journalctl -u pve-center-updater.service`. Die Versionsanzeige bezieht sich auf den Stand der Anwendung.
-
-## Anmeldung
-
-Die Startseite zeigt das Anmeldeformular. Benutzername ist **admin**, das bisherige Passwort bleibt bei Updates erhalten. Das Dashboard benötigt Cookies. Eine Sitzung endet nach acht Stunden, beim Abmelden oder bei einem Neustart des Dienstes. Über **Abmelden** wird die aktuelle Sitzung auch auf dem Server beendet.
-
-## Zielcontainer verbinden
-
-Im angemeldeten Update-Center öffnet **Anleitung** die Schritt-für-Schritt-Hilfe unter `/anleitung`. Über **Dienst hinzufügen** oder **Bearbeiten** lässt sie sich in einem neuen Tab öffnen. Orange kennzeichnet den Ziel-LXC, Blau den Management-LXC. In Schritt 5 passen Ziel-IP und SSH-Port den Befehl für known_hosts und das SSH-Ziel an. Ein Klick auf einen Codeblock kopiert dessen Inhalt. Die Anleitung enthält ein Debian-Beispiel, die Einrichtung beider SSH-Schlüssel, einen Verbindungstest und Hilfe zu typischen Fehlermeldungen.
-
-Im Ziel-LXC muss ein SSH-Server erreichbar sein. Den öffentlichen Schlüssel aus der Ausgabe von id_ed25519.pub im Ziel als eigene Zeile in ~/.ssh/authorized_keys des vorgesehenen Benutzers hinterlegen. Nur die benötigten Rechte vergeben. Für Paketupdates eignet sich ein dedizierter Benutzer mit sudo-Recht für ein festes, root-eigenes Update-Skript. Das Dashboard kann beliebige Befehle mit den Rechten dieses SSH-Kontos ausführen.
-
-Über die vertrauenswürdige Konsole des Ziel-LXC dessen öffentlichen Hostschlüssel auslesen.
-
-```bash
-cat /etc/ssh/ssh_host_ed25519_key.pub
-```
-
-Im Management-LXC diesen Schlüssel mit der exakten Zieladresse in /etc/pve-update-center/known_hosts eintragen. Das folgende Beispiel zeigt das Format. Den Platzhalter durch die vollständigen Schlüsseldaten ersetzen. Für andere Ports lautet das erste Feld beispielsweise [192.168.1.101]:2222.
+Example project list:
 
 ```text
-192.168.1.101 ssh-ed25519 AAAA...
+/opt/stacks/cloud
+/opt/stacks/monitoring
 ```
 
-Unbekannte oder veränderte Hostschlüssel werden abgelehnt. Nur den öffentlichen Client-Schlüssel an die Ziele verteilen. Der private Schlüssel verbleibt im Management-LXC.
+The helper processes projects in order. It selects running services defined in the current configuration, pulls their configured images, then runs `docker compose up -d --wait --wait-timeout 180 --no-deps --no-build` for those services. It skips inactive projects and fails if none are active. A failed project stops the run. There is no automatic rollback of target updates. Without a health check, Compose only checks that a container is running.
 
-## Community Scripts
+Use registry-backed images. A pinned digest stays pinned and a fixed version tag does not advance to a new version tag. Standalone `docker run` containers, Swarm and local image builds require a separate deployment workflow.
 
-Für einen Ziel-LXC mit installiertem `/usr/bin/update` zuerst die SSH-Verbindung mit `id && hostname` testen. Unter **Anleitung → Schritt 7 → Community Scripts** den Einrichtungsblock einmal als root im Ziel-LXC ausführen. Er erlaubt dem Konto `updates` den Aufruf des festen Helfers ohne Argumente. Bei einem anderen SSH-Konto die Kontoeinträge im Block entsprechend anpassen. Eine vorhandene APT-Freigabe bleibt bestehen.
+### Cleanup policy
 
-Unter **Bearbeiten → Update-Methode** die Option **Community Scripts** wählen und speichern. Das gilt auch für bestehende Dienste mit diesem Befehl. Über SSH als root wird der installierte Updater direkt gestartet, sonst über `sudo -n /usr/local/sbin/pve-center-community`. Andere Befehle bleiben unverändert.
+Compose replaces changed containers. After a successful start, the helper checks image IDs from the project's previous running containers. It attempts to remove only dangling images with no remaining container references, without forcing removal or pruning parent images. It never runs a global prune or requests volume deletion.
 
-Wie im [Community-Scripts-Updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh) wird `PHS_SILENT=1` gesetzt. Die Anwendung kann als root externen Code nachladen. Vorher sichern und mit Intervall 0 manuell testen. Protokoll und Anwendungsversion prüfen. Ein erfolgreicher Exit-Code garantiert keinen Versionswechsel. Skripte mit zwingenden Rückfragen sind für unbeaufsichtigte Läufe ungeeignet.
+To also remove containers for services deleted from a project definition, explicitly opt in for that project:
 
-## Update-Methode auswählen
+```text
+remove-orphans /opt/stacks/cloud
+```
 
-Beim Hinzufügen und Bearbeiten stehen **APT**, **Community Scripts** und **Eigener Update-Befehl** zur Auswahl. Die ersten beiden Optionen setzen den passenden Befehl automatisch ein. Die benötigten Freigaben im Ziel-LXC beschreibt Schritt 7 der Anleitung. Bei neuen Diensten ist für den Verbindungstest **Eigener Update-Befehl** vorausgewählt. Bestehende Dienste werden anhand des gespeicherten Befehls zugeordnet.
+Use this only when the Compose configuration describes the complete project. Compose can remove orphan containers during deployment, before the health check completes. Files stored in a removed container's writable layer are lost. Keep persistent data in backed-up volumes or bind mounts. See [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/) and [image removal](https://docs.docker.com/reference/cli/docker/image/rm/).
 
-## Erster Lauf
+## APT and Community Scripts
 
-1. Über **Dienst hinzufügen** einen Namen und die CT-ID als Kennzeichnung sowie SSH-Ziel (z. B. `updates@192.168.1.101`) und Port eintragen. Mit dem Befehl `id && hostname` und Intervall 0 beginnen.
-2. **Jetzt starten** wählen. Das Dashboard aktualisiert sich alle 15 Sekunden. Unter **Protokolle** einen Lauf öffnen und die Container-Identität prüfen.
-3. Über **Bearbeiten** einen zum Dienst passenden, nicht interaktiven Befehl hinterlegen. Für Debian-Systempakete zuerst als root im Ziel-LXC die Freigabe unter **Anleitung → Schritt 7** einrichten und danach im Dashboard **APT** wählen. Vor automatischen Updates Backups und Wiederherstellung prüfen.
-4. Ein Intervall von 24 startet den ersten automatischen Lauf nach 24 Stunden. Speichern setzt den Zeitplan neu. 0 pausiert die Automatik. Bereits eingereihte Läufe behalten ihren Befehl. Überfällige Termine werden einmal nachgeholt. Manuelle Läufe verschieben künftige Termine nicht.
+APT uses `sudo -n /usr/local/sbin/pve-center-upgrade`. Running APT directly as an unprivileged user will fail with a permission error. Do not delete APT lock files.
 
-Der Dienst läuft als pve-update im Management-LXC. Ausschließlich das SSH-Ziel bestimmt den Ausführungsort. Die CT-ID wird nicht gegen Proxmox geprüft. Nur vertrauenswürdigen Administratoren Zugriff gewähren. Eingereihte Läufe behalten Ziel, Port und Befehl. Gestoppte Container werden nicht gestartet. Alle Aufträge laufen nacheinander. Nach einer Stunde wird der lokale SSH-Prozess beendet. Nach Abbruch oder Zeitlimit vor einem erneuten Start im Container prüfen, ob der Prozess weiterläuft.
+The exact command `update` selects Community Scripts. The target needs an executable `/usr/bin/update`. The dashboard uses `sudo -n /usr/local/sbin/pve-center-community` or runs the updater directly for an existing root SSH account. As in the [upstream updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh), unattended mode sets `PHS_SILENT=1`. Only use trusted scripts. They can download code as root, and some still require interactive input.
 
-**Letzter Erfolg** ist der Abschluss des letzten Befehls mit Exit-Code 0, auch wenn keine neue Paketversion verfügbar war. Zeiten entsprechen der Zeitzone des Management-LXC. Befehl und gemeinsame Standard- und Fehlerausgabe werden nach Abschluss im Klartext in /var/lib/pve-update-center/center.sqlite aufbewahrt. Keine Geheimnisse in Befehlen oder Ausgaben verwenden. Ausgabe wird im Arbeitsspeicher gesammelt. Nur Befehle mit begrenzter Ausgabe verwenden und Speicherplatz überwachen, da keine automatische Löschung erfolgt.
+## Scheduling and logs
 
-## Diagnose und Tests
+An interval of 0 disables automatic runs. Saving an interval of 24 schedules the first run 24 hours later. Manual runs do not shift the next scheduled time. Overdue runs are queued once. Jobs execute sequentially and retain their original SSH destination, port and command. The scheduler does not start stopped LXCs.
 
-`journalctl -u pve-update-center` zeigt Serverfehler. Mit `python3 -m unittest -v` im Projektordner laufen die Tests ohne Proxmox und ohne echte Container-Updates.
+The last successful run means exit code 0, even when no new version was available. Times use the management LXC's time zone. SSH times out after one hour. After interruption or timeout, check the target for surviving processes before retrying.
 
+Commands and combined output are stored in plaintext in `/var/lib/pve-update-center/center.sqlite`. Avoid secrets and excessive output. Logs are buffered in memory until completion and have no automatic retention limit. Monitor disk usage and restrict dashboard access to trusted administrators.
 
-## Wechsel von der Host-Version
+## Updating the dashboard
 
-Den alten Dienst vor dem Wechsel mit `systemctl disable --now pve-update-center` auf dem Host stoppen. Bei Bedarf die gestoppte Datenbank samt vorhandenen SQLite-Begleitdateien vor dem ersten Start in /var/lib/pve-update-center/ im Management-LXC übernehmen und dem Benutzer pve-update übereignen. Vorher sichern. Bei der Migration werden Zeitpläne pausiert und offene Aufträge abgebrochen. Die Historie bleibt erhalten. Für jeden Dienst SSH-Ziel eintragen, manuell testen und das Intervall erneut setzen.
+Select **System → Nach Updates suchen**, review the offered commit and choose **Update installieren**. The separate updater checks main again, tests the downloaded application without root privileges and switches versions when no target job is running. Sign in again after restart. A failed HTTPS startup check triggers a switch back to the previous application files. This is not a database backup.
+
+Self-update covers the application, CSS, application tests and README. For system dependencies, systemd units, the updater itself and certificate renewal, rerun the existing-LXC installer after jobs finish. It preserves credentials, keys and the database. It renews the one-year certificate when fewer than 30 days remain or the IP changes. Older token-based installations should rerun the installer once. The public updater ignores `/etc/pve-update-center/github.token`.
+
+For migration from the original node service, stop and disable it first. Back up the stopped SQLite database and any sidecar files. Copy them to the management LXC state directory before first start and assign ownership to `pve-update`. Migration pauses schedules and cancels pending jobs. Configure and test SSH targets before restoring schedules.
+
+## Diagnostics and tests
+
+Use `journalctl -u pve-update-center` for application logs and `journalctl -u pve-center-updater` for update failures. Previous application releases remain under `/opt/pve-update-center/release-*`.
+
+Run `python3 -m unittest -v` and `bash test-host.sh` from the repository. The tests simulate SSH, Docker and Proxmox operations.

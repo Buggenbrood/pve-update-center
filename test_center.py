@@ -193,3 +193,43 @@ class CenterTest(unittest.TestCase):
         for method in ("unknown", "custom"):
             with self.assertRaises(ValueError):
                 c.change(self.db, dict(self.form, method=method, command=" "))
+
+    def test_compose_update(self):
+        import subprocess
+        import os
+        import html
+        self.assertIn(html.escape(c.DOCKER_SETUP), c.guide())
+        helper = c.DOCKER_SETUP.split("<<'SCRIPT'\n")[1].split("\nSCRIPT")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "compose.yaml").touch()
+            config = root / "projects"
+            docker = root / "docker"
+            docker.write_text("""#!/bin/bash
+echo "$*" >> "$LOG"
+case "$*" in
+  'compose config --services') printf 'web\\npaused\\n';;
+  'compose ps --status running --services') echo web;;
+  'compose ps -q --status running') echo abc;;
+  inspect*) printf 'sha256:old\\nsha256:shared\\nsha256:tagged\\n';;
+  'image ls'*) printf 'sha256:old\\nsha256:shared\\nsha256:other\\n';;
+  *ancestor=sha256:shared) echo container;;
+  'compose up'*) exit "$FAIL";;
+esac
+""")
+            docker.chmod(0o700)
+            helper = helper.replace('/etc/pve-center-compose.list', str(config)).replace(
+                'export PATH=', 'export PATH=' + tmp + ':')
+            log = root / "calls"
+            for mode, fail in [("", 0), ("remove-orphans ", 0), ("", 1)]:
+                log.write_text("")
+                config.write_text(mode + tmp + "\n")
+                result = subprocess.run(["bash", "-c", helper], capture_output=True,
+                                        env=dict(os.environ, LOG=str(log), FAIL=str(fail)))
+                self.assertEqual(result.returncode, fail, result.stderr)
+                calls = log.read_text()
+                self.assertIn("compose pull web\n", calls)
+                self.assertNotIn("paused", calls)
+                self.assertEqual("--remove-orphans" in calls, bool(mode))
+                removals = [line for line in calls.splitlines() if line.startswith("image rm")]
+                self.assertEqual(removals, [] if fail else ["image rm --no-prune sha256:old"])

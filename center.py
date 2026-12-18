@@ -236,7 +236,85 @@ def form_start(action, sid=""):
     <input type=hidden name=id value="{sid}">"""
 
 
+DOCKER_COMMAND = "sudo -n /usr/local/sbin/pve-center-docker"
+DOCKER_SETUP = r"""sh <<'SETUP'
+set -eu
+[ "$(id -u)" = 0 ] || exit 1
+cd /
+id updates >/dev/null
+docker compose version
+if ! command -v visudo >/dev/null; then
+    apt-get update
+    apt-get install -y sudo
+fi
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/helper" <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_REMOVE_ORPHANS
+config=/etc/pve-center-compose.list
+[[ -r $config ]] || { echo "Projektliste fehlt: $config" >&2; exit 1; }
+count=0
+while IFS= read -r -u 3 line || [[ -n $line ]]; do
+    [[ -n $line && $line != '#'* ]] || continue
+    options=()
+    if [[ $line == 'remove-orphans '* ]]; then
+        options=(--remove-orphans)
+        line=${line#remove-orphans }
+    fi
+    [[ $line == /* ]] || { echo "Absolutes Verzeichnis erwartet: $line" >&2; exit 1; }
+    cd -- "$line"
+    [[ -f compose.yaml || -f compose.yml || -f docker-compose.yml || -f docker-compose.yaml ]] ||
+        { echo "Keine Compose-Datei in $line" >&2; exit 1; }
+    echo "Projekt: $line"
+    configured=$(docker compose config --services)
+    running=$(docker compose ps --status running --services)
+    services=()
+    while IFS= read -r service; do
+        if [[ -n $service ]] && grep -Fxq -- "$service" <<< "$running"; then
+            services+=("$service")
+        fi
+    done <<< "$configured"
+    if (( ! ${#services[@]} )); then
+        echo "Keine aktiven Dienste, übersprungen."
+        continue
+    fi
+    ids=$(docker compose ps -q --status running)
+    [[ -n $ids ]] || exit 1
+    mapfile -t containers <<< "$ids"
+    before=$(docker inspect --type container --format '{{.Image}}' "${containers[@]}" | sort -u)
+    docker compose pull "${services[@]}"
+    docker compose up -d --wait --wait-timeout 180 --no-deps --no-build "${options[@]}" "${services[@]}"
+    dangling=$(docker image ls --quiet --no-trunc --filter dangling=true)
+    while IFS= read -r image; do
+        if [[ $image == sha256:* ]] && grep -Fxq -- "$image" <<< "$dangling"; then
+            users=$(docker ps -aq --filter "ancestor=$image")
+            if [[ -z $users ]]; then
+                docker image rm --no-prune "$image" || echo "Image beibehalten: $image" >&2
+            fi
+        fi
+    done <<< "$before"
+    ((count+=1))
+done 3< "$config" < /dev/null
+(( count > 0 )) || { echo "Keine aktiven Compose-Projekte gefunden." >&2; exit 1; }
+SCRIPT
+echo 'updates ALL=(root) NOPASSWD: /usr/local/sbin/pve-center-docker ""' > "$tmp/rule"
+visudo -cf "$tmp/rule"
+install -D -o root -g root -m 0755 "$tmp/helper" /usr/local/sbin/pve-center-docker
+install -o root -g root -m 0440 "$tmp/rule" /etc/sudoers.d/pve-center-docker
+touch /etc/pve-center-compose.list
+chown root:root /etc/pve-center-compose.list
+chmod 600 /etc/pve-center-compose.list
+visudo -c
+runuser -u updates -- sudo -n -l /usr/local/sbin/pve-center-docker
+SETUP"""
+
 PRESETS = {
+    "docker": ("Docker Compose", DOCKER_COMMAND),
+    "combined": ("APT + Docker Compose", "sudo -n /usr/local/sbin/pve-center-upgrade && " + DOCKER_COMMAND),
     "apt": ("APT", "sudo -n /usr/local/sbin/pve-center-upgrade"),
     "community": ("Community Scripts", "update"),
 }
@@ -537,7 +615,7 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     <code>updates</code> und der erwartete Hostname erscheinen.</p></article>
 
     <article class="target" id="apt"><small>7 · Ziel-LXC · Optional</small><h2>Update-Befehl freigeben</h2>
-    <p>Wähle die passende Freigabe. Beide können unabhängig voneinander eingerichtet werden.</p>
+    <p>Wähle die passende Freigabe. Die Methoden können unabhängig voneinander eingerichtet werden.</p>
     <h3 id="community">Community Scripts · Anwendung aktualisieren</h3>
     <p>Für einen mit Community Scripts eingerichteten LXC mit ausführbarem
     <code>/usr/bin/update</code>. Führe diesen Block einmal als root im Ziel-LXC aus.
@@ -547,13 +625,30 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     nur für vertrauenswürdige Installationen. Bei einem bereits vorhandenen SSH-Zugang als root
     entfällt dieser Schritt.</p>
     <pre>{escape(COMMUNITY_SETUP)}</pre>
-    <h3>Debian · Systempakete aktualisieren</h3>
+    <h3 id="debian">Debian · Systempakete aktualisieren</h3>
     <p>Führe diesen Block einmal als <strong>root in der Konsole des Ziel-LXC</strong> aus.
     Er installiert bei Bedarf sudo und erlaubt dem Konto <code>updates</code>, ausschließlich
     das angegebene Update-Skript ohne Argumente als root aufzurufen. Er ersetzt die Dateien
     <code>pve-center-upgrade</code> unter /usr/local/sbin und /etc/sudoers.d.
     Die Einrichtung startet noch kein Upgrade.</p>
     <pre>{escape(APT_SETUP)}</pre>
+    <h3 id="docker">Docker Compose</h3>
+    <p>Für laufende Compose-Projekte mit Registry-Images und aktuellem Docker Compose v2.
+    Führe diesen Block als root im Ziel-LXC aus. Die Freigabe gilt für das Konto
+    <code>updates</code>. Der Block installiert den Helfer und startet noch kein Update.</p>
+    <pre>{escape(DOCKER_SETUP)}</pre>
+    <p>Öffne anschließend die Projektliste als root. Trage je Zeile das absolute Verzeichnis
+    eines Projekts mit eigener Compose-Datei ein. Nutze nur vertrauenswürdige Projekte,
+    deren Konfiguration, .env und Verzeichnisse für das SSH-Konto nicht beschreibbar sind.</p>
+    <pre>editor /etc/pve-center-compose.list</pre>
+    <p>Beispiel für einen Eintrag in dieser Datei</p><pre>/opt/stacks/cloud</pre>
+    <p>Compose ersetzt geänderte Container. Nach erfolgreichem Start entfernt der Helfer
+    ungenutzte, ungetaggte Vorgänger-Images. Nur wenn die Projektdatei vollständig ist,
+    kannst du vor den Pfad <code>remove-orphans </code> setzen. Dadurch löscht Compose
+    auch nicht mehr definierte Container desselben Projekts. Daten in deren beschreibbarer
+    Schicht gehen verloren. Sichere persistente Daten vor dem ersten Lauf.</p>
+    <h3 id="combined">APT + Docker Compose</h3>
+    <p>Richte beide Freigaben ein. Erst wenn APT erfolgreich war, startet Docker Compose.</p>
     <p>Prüfe, dass die Einrichtung ohne Fehler endet.</p></article>
     <article class="management"><small>8 · Management-LXC · Dashboard</small>
     <h2>Updates aktivieren</h2><p>Wähle unter
@@ -563,6 +658,9 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     <p>Das Update-Center setzt <code>PHS_SILENT=1</code>. Manche Anwendungen benötigen
     trotzdem Eingaben. Prüfe deshalb den ersten Lauf und die installierte Version,
     bevor du einen Zeitplan aktivierst.</p>
+    <h3>Docker Compose oder APT + Docker Compose</h3>
+    <p>Wähle die kombinierte Methode für Systempakete und Anwendungen in einem Lauf.
+    Für getrennte Zeitpläne lege zwei Dienste mit derselben CT-ID an.</p>
     <h3>APT · Debian-Paketupdates</h3>
     <pre>sudo -n /usr/local/sbin/pve-center-upgrade</pre>
     <p>Prüfe dein Backup. Speichere zunächst mit Intervall 0 und wähle <strong>Jetzt starten</strong>.
