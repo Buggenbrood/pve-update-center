@@ -174,3 +174,22 @@ class CenterTest(unittest.TestCase):
                                      .replace("cd /root", "cd /")], capture_output=True)
             self.assertEqual(result.stdout, b"1\n")
             self.assertEqual(result.returncode, 9)
+
+    def test_command_selection(self):
+        self.assertIn('value="custom" selected', c.page(self.db, "/new"))
+        for key, (label, expected) in c.PRESETS.items():
+            form = dict(self.form, name=label, method=key)
+            del form["command"]
+            c.change(self.db, form)
+            c.change(self.db, dict(form, id="1", name="Web", action="edit", command="wrong"))
+            page = c.page(self.db, "/edit/1")
+            self.assertIn(f'value="{key}" selected', page)
+            self.assertIn(label, page)
+            self.assertEqual(self.db.execute("SELECT command FROM services WHERE id=1").fetchone()[0], expected)
+        c.change(self.db, dict(self.form, id="1", action="edit", method="custom", command="echo a && echo b"))
+        page = c.page(self.db, "/edit/1")
+        self.assertIn('value="custom" selected', page)
+        self.assertIn("echo a &amp;&amp; echo b", page)
+        for method in ("unknown", "custom"):
+            with self.assertRaises(ValueError):
+                c.change(self.db, dict(self.form, method=method, command=" "))

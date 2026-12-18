@@ -123,7 +123,14 @@ def change(db, form):
     try:
         action = form["action"]
         if action in ("add", "edit"):
-            name, cmd = form["name"].strip(), form["command"].strip()
+            name = form["name"].strip()
+            method = form.get("method", "custom")
+            if method == "custom":
+                cmd = form.get("command", "").strip()
+            elif method in PRESETS:
+                cmd = PRESETS[method][1]
+            else:
+                raise ValueError
             ct, hours = int(form["ct"]), int(form["hours"])
             target, port = form["target"].strip(), int(form["port"])
             if not (re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,31}@[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}", target)
@@ -229,6 +236,46 @@ def form_start(action, sid=""):
     <input type=hidden name=id value="{sid}">"""
 
 
+PRESETS = {
+    "apt": ("APT", "sudo -n /usr/local/sbin/pve-center-upgrade"),
+    "community": ("Community Scripts", "update"),
+}
+
+EDITOR_JS = """const method = document.querySelector('#update-method');
+const custom = document.querySelector('#custom-command');
+function showMethod() {
+  for (const panel of document.querySelectorAll('[data-method]')) {
+    panel.hidden = panel.dataset.method !== method.value;
+  }
+  custom.disabled = method.value !== 'custom';
+  custom.required = !custom.disabled;
+}
+method.addEventListener('change', showMethod);
+window.addEventListener('pageshow', showMethod);
+showMethod();"""
+EDITOR_HASH = base64.b64encode(hashlib.sha256(EDITOR_JS.encode()).digest()).decode()
+
+
+def command_editor(command):
+    selected = next((key for key, (_, value) in PRESETS.items() if command == value), "custom")
+    labels = {key: label for key, (label, _) in PRESETS.items()}
+    labels["custom"] = "Eigener Update-Befehl"
+    options = "".join(f'<option value="{key}"{" selected" if key == selected else ""}>{label}</option>'
+                      for key, label in labels.items())
+    panels = "".join(f"""<div data-method="{key}"><pre>{escape(value)}</pre>
+        <a href="/anleitung#{key}" target="_blank" rel="noopener">{label} einrichten ↗</a></div>"""
+                     for key, (label, value) in PRESETS.items())
+    draft = command if selected == "custom" else ""
+    return f"""<div class="method"><label>Update-Methode
+    <select name="method" id="update-method">{options}</select></label>
+    {panels}
+    <div data-method="custom"><label>Befehl im Container
+    <textarea id="custom-command" name="command" maxlength="4096" rows="4"
+    placeholder="id &amp;&amp; hostname">{escape(draft)}</textarea></label>
+    <p>Der einzelne Befehl <code>update</code> verwendet Community Scripts.</p></div>
+    </div><script>{EDITOR_JS}</script>"""
+
+
 def editor(s=None):
     data = s or dict(id="", name="", ct="", target="", port=22, command="", hours=0)
     help_link = '<p><a href="/anleitung" target="_blank" rel="noopener">LXC verbinden – Anleitung in neuem Tab öffnen ↗</a></p>'
@@ -239,10 +286,7 @@ def editor(s=None):
     <label>SSH-Ziel (Benutzer@Adresse)<input name=target required
     placeholder="updates@192.168.1.101" value="{escape(data['target'])}"></label>
     <label>SSH-Port<input type=number name=port min=1 max=65535 required value="{data['port']}"></label>
-    <label>Befehl im Container<textarea required name=command maxlength=4096 rows=4
-    placeholder="id &amp;&amp; hostname">{escape(data['command'])}</textarea></label>
-    <p>Für Community Scripts genau <code>update</code> eintragen.
-    <a href="/anleitung#community" target="_blank" rel="noopener">Freigabe einrichten ↗</a></p>
+    {command_editor(data["command"])}
     <label>Intervall in Stunden · 0 für manuell
     <input name=hours type=number min=0 max=8760 required value="{data['hours']}"></label>
     <p>Der erste automatische Lauf startet nach dem gewählten Intervall.</p>
@@ -484,6 +528,7 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     wo Befehle laufen.</strong> Die Container-ID dient nur der Anzeige.</p>
     <dl><dt>Dienstname</dt><dd>Webserver</dd><dt>Container-ID</dt><dd>101</dd>
     <dt>SSH-Ziel</dt><dd><pre id="ssh-target">–</pre></dd><dt>SSH-Port</dt><dd id="ssh-port">22</dd>
+    <dt>Update-Methode</dt><dd>Eigener Update-Befehl</dd>
     <dt>Befehl im Container</dt><dd><pre>id &amp;&amp; hostname</pre></dd>
     <dt>Intervall in Stunden</dt><dd>0 · manuell</dd></dl>
     <a class="primary" href="/new" target="_blank" rel="noopener">+ Dienst hinzufügen ↗</a>
@@ -511,14 +556,14 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     <pre>{escape(APT_SETUP)}</pre>
     <p>Prüfe, dass die Einrichtung ohne Fehler endet.</p></article>
     <article class="management"><small>8 · Management-LXC · Dashboard</small>
-    <h2>Updates aktivieren</h2><p>Trage unter
-    <strong>Bearbeiten → Befehl im Container</strong> genau einen der folgenden Befehle ein.</p>
+    <h2>Updates aktivieren</h2><p>Wähle unter
+    <strong>Bearbeiten → Update-Methode</strong> die passende Option. Der Befehl wird automatisch hinterlegt.</p>
     <h3>Community Scripts</h3>
     <pre>update</pre>
     <p>Das Update-Center setzt <code>PHS_SILENT=1</code>. Manche Anwendungen benötigen
     trotzdem Eingaben. Prüfe deshalb den ersten Lauf und die installierte Version,
     bevor du einen Zeitplan aktivierst.</p>
-    <h3>Debian-Paketupdates</h3>
+    <h3>APT · Debian-Paketupdates</h3>
     <pre>sudo -n /usr/local/sbin/pve-center-upgrade</pre>
     <p>Prüfe dein Backup. Speichere zunächst mit Intervall 0 und wähle <strong>Jetzt starten</strong>.
     Dabei können Dienste neu starten. Prüfe das Protokoll.
@@ -620,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy",
-                         f"default-src 'none'; script-src 'sha256-{GUIDE_HASH}'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
+                         f"default-src 'none'; script-src 'sha256-{GUIDE_HASH}' 'sha256-{EDITOR_HASH}'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
         self.wfile.write(content.encode())
 

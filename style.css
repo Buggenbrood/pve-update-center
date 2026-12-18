@@ -58,3 +58,9 @@ nav button:hover{background:#e2eeef}
 .guide dd{min-width:0}
 .guide dd .snippet{margin:0}
 @media(max-width:600px){.guide dl{grid-template-columns:1fr}.guide dd{margin-bottom:8px}.guide .address{grid-template-columns:1fr}}
+.method{margin:0 0 22px}
+.method select{display:block;width:100%;margin:6px 0 12px;padding:12px;border:1px solid #acbcc9;border-radius:8px;background:white;color:#182d42;font:inherit}
+.method pre{margin:8px 0;padding:14px}
+.method textarea{margin-bottom:6px}
+.method p,.method a{font-size:14px;margin:0;color:#52687d}
+.method a{color:#006e69}

@@ -78,15 +78,19 @@ Unbekannte oder veränderte Hostschlüssel werden abgelehnt. Nur den öffentlich
 
 Für einen Ziel-LXC mit installiertem `/usr/bin/update` zuerst die SSH-Verbindung mit `id && hostname` testen. Unter **Anleitung → Schritt 7 → Community Scripts** den Einrichtungsblock einmal als root im Ziel-LXC ausführen. Er erlaubt dem Konto `updates` den Aufruf des festen Helfers ohne Argumente. Bei einem anderen SSH-Konto die Kontoeinträge im Block entsprechend anpassen. Eine vorhandene APT-Freigabe bleibt bestehen.
 
-Unter **Bearbeiten → Befehl im Container** genau `update` speichern. Das gilt auch für bestehende Dienste mit diesem Befehl. Über SSH als root wird der installierte Updater direkt gestartet, sonst über `sudo -n /usr/local/sbin/pve-center-community`. Andere Befehle bleiben unverändert.
+Unter **Bearbeiten → Update-Methode** die Option **Community Scripts** wählen und speichern. Das gilt auch für bestehende Dienste mit diesem Befehl. Über SSH als root wird der installierte Updater direkt gestartet, sonst über `sudo -n /usr/local/sbin/pve-center-community`. Andere Befehle bleiben unverändert.
 
 Wie im [Community-Scripts-Updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh) wird `PHS_SILENT=1` gesetzt. Die Anwendung kann als root externen Code nachladen. Vorher sichern und mit Intervall 0 manuell testen. Protokoll und Anwendungsversion prüfen. Ein erfolgreicher Exit-Code garantiert keinen Versionswechsel. Skripte mit zwingenden Rückfragen sind für unbeaufsichtigte Läufe ungeeignet.
+
+## Update-Methode auswählen
+
+Beim Hinzufügen und Bearbeiten stehen **APT**, **Community Scripts** und **Eigener Update-Befehl** zur Auswahl. Die ersten beiden Optionen setzen den passenden Befehl automatisch ein. Die benötigten Freigaben im Ziel-LXC beschreibt Schritt 7 der Anleitung. Bei neuen Diensten ist für den Verbindungstest **Eigener Update-Befehl** vorausgewählt. Bestehende Dienste werden anhand des gespeicherten Befehls zugeordnet.
 
 ## Erster Lauf
 
 1. Über **Dienst hinzufügen** einen Namen und die CT-ID als Kennzeichnung sowie SSH-Ziel (z. B. `updates@192.168.1.101`) und Port eintragen. Mit dem Befehl `id && hostname` und Intervall 0 beginnen.
 2. **Jetzt starten** wählen. Das Dashboard aktualisiert sich alle 15 Sekunden. Unter **Protokolle** einen Lauf öffnen und die Container-Identität prüfen.
-3. Über **Bearbeiten** einen zum Dienst passenden, nicht interaktiven Befehl hinterlegen. Für Debian-Systempakete zuerst als root im Ziel-LXC die Freigabe unter **Anleitung → Schritt 7** einrichten und danach im Dashboard `sudo -n /usr/local/sbin/pve-center-upgrade` verwenden. Vor automatischen Updates Backups und Wiederherstellung prüfen.
+3. Über **Bearbeiten** einen zum Dienst passenden, nicht interaktiven Befehl hinterlegen. Für Debian-Systempakete zuerst als root im Ziel-LXC die Freigabe unter **Anleitung → Schritt 7** einrichten und danach im Dashboard **APT** wählen. Vor automatischen Updates Backups und Wiederherstellung prüfen.
 4. Ein Intervall von 24 startet den ersten automatischen Lauf nach 24 Stunden. Speichern setzt den Zeitplan neu. 0 pausiert die Automatik. Bereits eingereihte Läufe behalten ihren Befehl. Überfällige Termine werden einmal nachgeholt. Manuelle Läufe verschieben künftige Termine nicht.
 
 Der Dienst läuft als pve-update im Management-LXC. Ausschließlich das SSH-Ziel bestimmt den Ausführungsort. Die CT-ID wird nicht gegen Proxmox geprüft. Nur vertrauenswürdigen Administratoren Zugriff gewähren. Eingereihte Läufe behalten Ziel, Port und Befehl. Gestoppte Container werden nicht gestartet. Alle Aufträge laufen nacheinander. Nach einer Stunde wird der lokale SSH-Prozess beendet. Nach Abbruch oder Zeitlimit vor einem erneuten Start im Container prüfen, ob der Prozess weiterläuft.
