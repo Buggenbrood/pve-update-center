@@ -74,6 +74,14 @@ Im Management-LXC diesen Schlüssel mit der exakten Zieladresse in /etc/pve-upda
 
 Unbekannte oder veränderte Hostschlüssel werden abgelehnt. Nur den öffentlichen Client-Schlüssel an die Ziele verteilen. Der private Schlüssel verbleibt im Management-LXC.
 
+## Community Scripts
+
+Für einen Ziel-LXC mit installiertem `/usr/bin/update` zuerst die SSH-Verbindung mit `id && hostname` testen. Unter **Anleitung → Schritt 7 → Community Scripts** den Einrichtungsblock einmal als root im Ziel-LXC ausführen. Er erlaubt dem Konto `updates` den Aufruf des festen Helfers ohne Argumente. Bei einem anderen SSH-Konto die Kontoeinträge im Block entsprechend anpassen. Eine vorhandene APT-Freigabe bleibt bestehen.
+
+Unter **Bearbeiten → Befehl im Container** genau `update` speichern. Das gilt auch für bestehende Dienste mit diesem Befehl. Über SSH als root wird der installierte Updater direkt gestartet, sonst über `sudo -n /usr/local/sbin/pve-center-community`. Andere Befehle bleiben unverändert.
+
+Wie im [Community-Scripts-Updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh) wird `PHS_SILENT=1` gesetzt. Die Anwendung kann als root externen Code nachladen. Vorher sichern und mit Intervall 0 manuell testen. Protokoll und Anwendungsversion prüfen. Ein erfolgreicher Exit-Code garantiert keinen Versionswechsel. Skripte mit zwingenden Rückfragen sind für unbeaufsichtigte Läufe ungeeignet.
+
 ## Erster Lauf
 
 1. Über **Dienst hinzufügen** einen Namen und die CT-ID als Kennzeichnung sowie SSH-Ziel (z. B. `updates@192.168.1.101`) und Port eintragen. Mit dem Befehl `id && hostname` und Intervall 0 beginnen.

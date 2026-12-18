@@ -149,3 +149,28 @@ class CenterTest(unittest.TestCase):
         self.assertEqual(base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(), c.GUIDE_HASH)
         self.assertIn('id="target-ip"', page)
         self.assertIn('id="host-command"', page)
+
+    def test_community_scripts(self):
+        import subprocess
+        import html
+        self.assertIn(html.escape(c.COMMUNITY_SETUP), c.guide())
+        subprocess.run(["sh", "-n"], input=c.COMMUNITY_SETUP.split("\n", 1)[1],
+                       text=True, check=True)
+        for command in ("update --help", "apt-get update", "update && echo done"):
+            self.assertEqual(c.remote_command({"command": command}), command)
+        c.change(self.db, dict(self.form, action="edit", id="1", command="update"))
+        self.db.execute("UPDATE services SET due=1")
+        job = c.claim(self.db)
+        self.assertIn("exec sudo -n " + c.COMMUNITY_HELPER, c.ssh_args(job)[-1])
+        self.assertEqual(job["command"], "update")
+        root = c.remote_command(dict(command="update", target="root@web.lan"))
+        self.assertIn("PHS_SILENT=1", root)
+        self.assertIn(root, c.COMMUNITY_SETUP)
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "update"
+            fake.write_text('#!/bin/sh\necho "$PHS_SILENT"\nexit 9\n')
+            fake.chmod(0o700)
+            result = subprocess.run(["sh", "-c", root.replace("/usr/bin/update", str(fake))
+                                     .replace("cd /root", "cd /")], capture_output=True)
+            self.assertEqual(result.stdout, b"1\n")
+            self.assertEqual(result.returncode, 9)

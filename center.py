@@ -63,12 +63,59 @@ def initialize(db):
         """)
 
 
+COMMUNITY_RUN = """set -eu
+cd /root
+export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PHS_SILENT=1 DEBIAN_FRONTEND=noninteractive TERM=dumb
+if [ ! -x /usr/bin/update ]; then
+    echo "Community Scripts fehlt: /usr/bin/update ist nicht ausführbar." >&2
+    exit 127
+fi
+exec /usr/bin/update"""
+
+COMMUNITY_HELPER = "/usr/local/sbin/pve-center-community"
+COMMUNITY_SETUP = """sh <<'SETUP'
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Als root im Ziel-LXC ausführen."; exit 1; }
+id updates >/dev/null
+[ -x /usr/bin/update ] || { echo "Community Scripts fehlt: /usr/bin/update"; exit 1; }
+cd /
+if ! command -v visudo >/dev/null; then
+    apt-get update
+    apt-get install -y sudo
+fi
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/helper" <<'SCRIPT'
+#!/bin/sh
+""" + COMMUNITY_RUN + """
+SCRIPT
+echo 'updates ALL=(root) NOPASSWD: /usr/local/sbin/pve-center-community ""' > "$tmp/rule"
+visudo -cf "$tmp/rule"
+install -D -o root -g root -m 0755 "$tmp/helper" /usr/local/sbin/pve-center-community
+install -o root -g root -m 0440 "$tmp/rule" /etc/sudoers.d/pve-center-community
+visudo -c
+runuser -u updates -- sudo -n -l /usr/local/sbin/pve-center-community
+SETUP"""
+
+
+def remote_command(job):
+    if job["command"].strip() != "update":
+        return job["command"]
+    if job["target"].startswith("root@"):
+        return COMMUNITY_RUN
+    return (f'if [ ! -x {COMMUNITY_HELPER} ]; then '
+            'echo "Community Scripts: Freigabe fehlt. Siehe Anleitung, Schritt 7." >&2; '
+            f'exit 127; fi; exec sudo -n {COMMUNITY_HELPER}')
+
+
 def ssh_args(job):
     return [SSH, "-F", "/dev/null", "-T", "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes", "-oUserKnownHostsFile=/etc/pve-update-center/known_hosts",
             "-oGlobalKnownHostsFile=/dev/null", "-oIdentitiesOnly=yes", "-oConnectTimeout=15",
             "-i", "/etc/pve-update-center/id_ed25519", "-p", str(job["port"]),
-            "--", job["target"], job["command"]]
+            "--", job["target"], remote_command(job)]
 
 
 def change(db, form):
@@ -194,6 +241,8 @@ def editor(s=None):
     <label>SSH-Port<input type=number name=port min=1 max=65535 required value="{data['port']}"></label>
     <label>Befehl im Container<textarea required name=command maxlength=4096 rows=4
     placeholder="id &amp;&amp; hostname">{escape(data['command'])}</textarea></label>
+    <p>Für Community Scripts genau <code>update</code> eintragen.
+    <a href="/anleitung#community" target="_blank" rel="noopener">Freigabe einrichten ↗</a></p>
     <label>Intervall in Stunden · 0 für manuell
     <input name=hours type=number min=0 max=8760 required value="{data['hours']}"></label>
     <p>Der erste automatische Lauf startet nach dem gewählten Intervall.</p>
@@ -442,7 +491,18 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     <strong>Protokolle</strong> den neuesten Lauf. Prüfe, ob Exit-Code 0, Benutzer
     <code>updates</code> und der erwartete Hostname erscheinen.</p></article>
 
-    <article class="target" id="apt"><small>7 · Ziel-LXC · Optional</small><h2>Debian-Paketupdates erlauben</h2>
+    <article class="target" id="apt"><small>7 · Ziel-LXC · Optional</small><h2>Update-Befehl freigeben</h2>
+    <p>Wähle die passende Freigabe. Beide können unabhängig voneinander eingerichtet werden.</p>
+    <h3 id="community">Community Scripts · Anwendung aktualisieren</h3>
+    <p>Für einen mit Community Scripts eingerichteten LXC mit ausführbarem
+    <code>/usr/bin/update</code>. Führe diesen Block einmal als root im Ziel-LXC aus.
+    Er erstellt den Helfer <code>pve-center-community</code> und die gleichnamige sudo-Regel
+    für den Benutzer <code>updates</code>. Die Einrichtung startet kein Update.</p>
+    <p>Das Update-Skript kann als root weiteren Code herunterladen. Verwende die Freigabe
+    nur für vertrauenswürdige Installationen. Bei einem bereits vorhandenen SSH-Zugang als root
+    entfällt dieser Schritt.</p>
+    <pre>{escape(COMMUNITY_SETUP)}</pre>
+    <h3>Debian · Systempakete aktualisieren</h3>
     <p>Führe diesen Block einmal als <strong>root in der Konsole des Ziel-LXC</strong> aus.
     Er installiert bei Bedarf sudo und erlaubt dem Konto <code>updates</code>, ausschließlich
     das angegebene Update-Skript ohne Argumente als root aufzurufen. Er ersetzt die Dateien
@@ -451,11 +511,17 @@ printf '\\n%s %s\\n' 'ZIELADRESSE' "$hostkey" &gt;&gt; /etc/pve-update-center/kn
     <pre>{escape(APT_SETUP)}</pre>
     <p>Prüfe, dass die Einrichtung ohne Fehler endet.</p></article>
     <article class="management"><small>8 · Management-LXC · Dashboard</small>
-    <h2>Paketupdates aktivieren</h2><p>Trage unter
-    <strong>Bearbeiten → Befehl im Container</strong> diese eine Zeile ein:</p>
+    <h2>Updates aktivieren</h2><p>Trage unter
+    <strong>Bearbeiten → Befehl im Container</strong> genau einen der folgenden Befehle ein.</p>
+    <h3>Community Scripts</h3>
+    <pre>update</pre>
+    <p>Das Update-Center setzt <code>PHS_SILENT=1</code>. Manche Anwendungen benötigen
+    trotzdem Eingaben. Prüfe deshalb den ersten Lauf und die installierte Version,
+    bevor du einen Zeitplan aktivierst.</p>
+    <h3>Debian-Paketupdates</h3>
     <pre>sudo -n /usr/local/sbin/pve-center-upgrade</pre>
     <p>Prüfe dein Backup. Speichere zunächst mit Intervall 0 und wähle <strong>Jetzt starten</strong>.
-    Dabei werden Pakete aktualisiert und Dienste können neu starten. Prüfe das Protokoll.
+    Dabei können Dienste neu starten. Prüfe das Protokoll.
     Mit Intervall 24 startet der erste automatische Lauf 24 Stunden nach dem Speichern.</p></article>
     <article><h2>Wenn der Test fehlschlägt</h2>
     <details><summary>APT · Could not open lock file (13: Permission denied)</summary>
