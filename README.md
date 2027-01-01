@@ -42,7 +42,7 @@ The dashboard password is separate from the Linux root password. Root can recove
 
 ## Connect a target LXC
 
-Open **Guide** in the dashboard. Orange steps run on the target and blue steps on the management LXC. Click a code block to copy it.
+Open **Guide** in the dashboard. Orange steps run on the target and blue steps on the management LXC. Click a code block to copy a single line into Bash, even if it wraps on screen.
 
 1. Start the target, install an SSH server and create a dedicated `updates` account. Allow SSH from the management LXC.
 2. Copy the public key from `/etc/pve-update-center/id_ed25519.pub` on the management LXC to the target account's `~/.ssh/authorized_keys`. Keep the private key on the management LXC.
@@ -60,11 +60,10 @@ For an existing dashboard, install the latest application update first. Use an e
 3. Confirm that `docker compose ps` in each directory as root shows the intended project. Use the same project name, configuration and registry credentials as the original deployment. Avoid stacks that require additional CLI flags, custom profiles or multiple manually selected Compose files.
 4. Save the Docker method on the dashboard and run it manually. Review the log and verify application health before scheduling.
 
-Example project list:
+Example project entry:
 
 ```text
 /opt/stacks/cloud
-/opt/stacks/monitoring
 ```
 
 The helper processes projects in order. It selects running services defined in the current configuration, pulls their configured images, then runs `docker compose up -d --wait --wait-timeout 180 --no-deps --no-build` for those services. It skips inactive projects and fails if none are active. A failed project stops the run. There is no automatic rollback of target updates. Without a health check, Compose only checks that a container is running.

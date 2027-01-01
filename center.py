@@ -7,6 +7,7 @@ from http.cookies import CookieError, SimpleCookie
 import os
 import re
 import secrets
+import shlex
 import signal
 import ssl
 import sqlite3
@@ -597,6 +598,11 @@ updateTarget();
 GUIDE_HASH = base64.b64encode(hashlib.sha256(GUIDE_JS.encode()).digest()).decode()
 
 
+def setup_command(script):
+    # Quote each line separately so Bash can rebuild nested here-documents.
+    return shlex.join(["printf", r"%s\n", *script.splitlines()]) + " | sh"
+
+
 def guide():
     try:
         parts = PUBLIC_KEY.read_text().split()
@@ -609,17 +615,15 @@ def guide():
         hint = "Copy the public key of your update center."
     return f"""<main class="guide">
     <h1>Connect an LXC container</h1>
-    <p>Open both Proxmox consoles as root. The colors show where to run each step. Click a code block to copy it.</p>
+    <p>Open both Proxmox consoles as root. The colors show where to run each step. Click a code block to copy one line into Bash. Long commands may wrap on screen.</p>
     <div class="legend"><span class="target">Target LXC · Service</span>
     <span class="management">Management LXC · Update-Center</span></div>
 
     <article class="target"><small>1 · Target LXC</small><h2>Set up SSH and the user account</h2>
     <p>Check the hostname and note the IPv4 address for step 5.</p>
-    <pre>hostname
-ip -4 -brief address</pre>
+    <pre>hostname &amp;&amp; ip -4 -brief address</pre>
     <p>Install the SSH server if needed. Allow SSH connections from your management network.</p>
-    <pre>apt-get update &amp;&amp; apt-get install -y openssh-server
-systemctl enable --now ssh</pre>
+    <pre>apt-get update &amp;&amp; apt-get install -y openssh-server &amp;&amp; systemctl enable --now ssh</pre>
     <p>This Debian example uses the <code>updates</code> account. Create it if it does not exist.</p>
     <pre>adduser --disabled-password --gecos "" updates</pre></article>
 
@@ -629,12 +633,7 @@ systemctl enable --now ssh</pre>
 
     <article class="target"><small>3 · Target LXC</small><h2>Authorize the public key</h2>
     <p>Run the block below. At the prompt, paste the public key from step 2 and press Enter. Existing keys are preserved.</p>
-    <pre>install -d -m 700 -o updates -g updates /home/updates/.ssh
-runuser -u updates -- bash -c '
-read -rp "Public key: " key
-umask 077
-printf "\\nrestrict %s\\n" "$key" &gt;&gt; /home/updates/.ssh/authorized_keys
-chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
+    <pre>install -d -m 700 -o updates -g updates /home/updates/.ssh &amp;&amp; runuser -u updates -- bash -c 'read -rp "Public key: " key &amp;&amp; umask 077 &amp;&amp; printf "\\nrestrict %s\\n" "$key" &gt;&gt; /home/updates/.ssh/authorized_keys &amp;&amp; chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
 
     <article class="target"><small>4 · Target LXC</small><h2>Display the host key</h2>
     <p>Keep this output visible in the Proxmox console for step 5. The host key identifies the target container.</p>
@@ -647,8 +646,7 @@ chmod 600 /home/updates/.ssh/authorized_keys'</pre></article>
     <label>SSH port<input id="target-port" value="22" inputmode="numeric" aria-describedby="target-error"></label></div>
     <div id="target-error" role="status"></div>
     <p>Paste the entire block into Bash. At the <strong>Host key</strong> prompt, paste the full output from step 4 and press Enter.</p>
-    <pre id="host-command">read -rp "Host key: " hostkey &amp;&amp;
-printf '\\n%s %s\\n' 'TARGET_ADDRESS' "$hostkey" &gt;&gt; /etc/pve-update-center/known_hosts</pre>
+    <pre id="host-command">read -rp "Host key: " hostkey &amp;&amp; printf '\\n%s %s\\n' 'TARGET_ADDRESS' "$hostkey" &gt;&gt; /etc/pve-update-center/known_hosts</pre>
     <noscript>Enable JavaScript to generate and copy the command for your address.</noscript></article>
 
     <article class="management"><small>6 · Management LXC · Dashboard</small><h2>Add and test the service</h2>
@@ -665,13 +663,13 @@ printf '\\n%s %s\\n' 'TARGET_ADDRESS' "$hostkey" &gt;&gt; /etc/pve-update-center
     <p>Set up the permissions for the methods you plan to use.</p>
     <h3 id="community">Community Scripts · Application updates</h3>
     <p>For containers with an executable <code>/usr/bin/update</code>, run this block once as root on the target. It creates the <code>pve-center-community</code> helper and a matching sudo rule for <code>updates</code>. Setup does not start an update.</p><p>The updater can download and run additional code as root. Only enable it for trusted installations. Skip this step if you already connect as root.</p>
-    <pre>{escape(COMMUNITY_SETUP)}</pre>
+    <pre>{escape(setup_command(COMMUNITY_SETUP))}</pre>
     <h3 id="debian">Debian · System package updates</h3>
     <p>Run this block once as root on the target. It installs sudo if needed and lets <code>updates</code> run the specified helper as root without arguments. It replaces the <code>pve-center-upgrade</code> files in /usr/local/sbin and /etc/sudoers.d. Setup does not upgrade packages.</p>
-    <pre>{escape(APT_SETUP)}</pre>
+    <pre>{escape(setup_command(APT_SETUP))}</pre>
     <h3 id="docker">Docker Compose</h3>
     <p>For running projects with registry images and a recent Docker Compose v2 plugin, run this block as root on the target. It installs the helper for <code>updates</code> without starting an update.</p>
-    <pre>{escape(DOCKER_SETUP)}</pre>
+    <pre>{escape(setup_command(DOCKER_SETUP))}</pre>
     <p>As root, enter one absolute project directory per line. Each must contain its own Compose file. Only use trusted projects whose configuration, .env files and directories cannot be modified by the SSH account.</p>
     <pre>editor /etc/pve-center-compose.list</pre>
     <p>Example project entry</p><pre>/opt/stacks/cloud</pre>
