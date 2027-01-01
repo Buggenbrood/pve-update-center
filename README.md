@@ -9,7 +9,7 @@ Manage Linux package upgrades and application updates from a dedicated, unprivil
 | APT | Refresh Debian package indexes and upgrade packages |
 | Docker Compose | Pull images and recreate changed services in selected projects |
 | APT + Docker Compose | Run APT first, then Compose only if APT succeeds |
-| Community Scripts | Run the installed `/usr/bin/update` with `PHS_SILENT=1` |
+| Community Scripts | Upgrade target packages with APT when available, then run `/usr/bin/update` with `PHS_SILENT=1` |
 | Custom command | Execute a custom non-interactive command |
 
 The combined option upgrades the target LXC that hosts Docker. It does not upgrade the Proxmox hypervisor. For separate schedules and logs, create two services with different names and the same SSH target.
@@ -86,7 +86,11 @@ Use this only when the Compose configuration describes the complete project. Com
 
 APT uses `sudo -n /usr/local/sbin/pve-center-upgrade`. Running APT directly as an unprivileged user will fail with a permission error. Do not delete APT lock files.
 
-The exact command `update` selects Community Scripts. The target needs an executable `/usr/bin/update`. The dashboard uses `sudo -n /usr/local/sbin/pve-center-community` or runs the updater directly for an existing root SSH account. As in the [upstream updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh), unattended mode sets `PHS_SILENT=1`. Only use trusted scripts. They can download code as root, and some still require interactive input.
+**Existing installations:** After updating the dashboard, rerun the Community Scripts block in step 7 as root on each target using the `updates` account. Older helpers only update the application. Remove redundant APT schedules if appropriate.
+
+The exact command `update` selects Community Scripts. On targets with `/usr/bin/apt-get`, it runs `apt-get update` and `apt-get -y upgrade` first. An APT failure stops the job. Without APT, the log reports the skipped package upgrade and the application update continues. This affects the target LXC only. The Proxmox node is unchanged.
+
+The target needs an executable `/usr/bin/update`. The dashboard uses `sudo -n /usr/local/sbin/pve-center-community` or runs the updater directly for an existing root SSH account. As in the [upstream updater](https://github.com/community-scripts/ProxmoxVE/blob/main/tools/pve/update-apps.sh), unattended mode sets `PHS_SILENT=1`. Only use trusted scripts. They can download code as root, and some still require interactive input.
 
 ## Scheduling and logs
 

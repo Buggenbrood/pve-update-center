@@ -186,10 +186,28 @@ class CenterTest(unittest.TestCase):
             fake = Path(tmp) / "update"
             fake.write_text('#!/bin/sh\necho "$PHS_SILENT"\nexit 9\n')
             fake.chmod(0o700)
-            result = subprocess.run(["sh", "-c", root.replace("/usr/bin/update", str(fake))
-                                     .replace("cd /root", "cd /")], capture_output=True)
-            self.assertEqual(result.stdout, b"1\n")
+            apt = Path(tmp) / "apt-get"
+            command = (root.replace("/usr/bin/update", str(fake))
+                       .replace("/usr/bin/apt-get", str(apt)).replace("cd /root", "cd /"))
+            def run():
+                return subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+
+            result = run()
+            self.assertIn("Skipping OS", result.stdout)
+            self.assertTrue(result.stdout.endswith("1\n"))
             self.assertEqual(result.returncode, 9)
+            apt.write_text('#!/bin/sh\necho "$*"\n')
+            apt.chmod(0o700)
+            result = run()
+            self.assertEqual(result.stdout.splitlines(), [
+                "Updating target OS packages", "-o APT::Update::Error-Mode=any update",
+                "-y upgrade", "Running Community Scripts", "1"])
+            self.assertEqual(result.returncode, 9)
+            for phase in ("update", "upgrade"):
+                apt.write_text(f'#!/bin/sh\ncase "$*" in *{phase}) exit 42;; esac\n')
+                result = run()
+                self.assertEqual(result.returncode, 42)
+                self.assertNotIn("Running Community Scripts", result.stdout)
 
     def test_command_selection(self):
         self.assertIn('value="custom" selected', c.page(self.db, "/new"))

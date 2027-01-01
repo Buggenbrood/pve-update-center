@@ -64,6 +64,9 @@ def initialize(db):
         """)
 
 
+APT_RUN = """/usr/bin/apt-get -o APT::Update::Error-Mode=any update
+/usr/bin/apt-get -y upgrade"""
+
 COMMUNITY_RUN = """set -eu
 cd /root
 export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -72,6 +75,13 @@ if [ ! -x /usr/bin/update ]; then
     echo "Community Scripts unavailable. /usr/bin/update is not executable." >&2
     exit 127
 fi
+if [ -x /usr/bin/apt-get ]; then
+    echo "Updating target OS packages"
+""" + APT_RUN + """
+else
+    echo "No apt-get on target. Skipping OS package upgrades."
+fi
+echo "Running Community Scripts"
 exec /usr/bin/update"""
 
 COMMUNITY_HELPER = "/usr/local/sbin/pve-center-community"
@@ -343,7 +353,7 @@ PRESETS = {
     "docker": ("Docker Compose", DOCKER_COMMAND),
     "combined": ("APT + Docker Compose", "sudo -n /usr/local/sbin/pve-center-upgrade && " + DOCKER_COMMAND),
     "apt": ("APT", "sudo -n /usr/local/sbin/pve-center-upgrade"),
-    "community": ("Community Scripts", "update"),
+    "community": ("Community Scripts + APT (if available)", "update"),
 }
 
 EDITOR_JS = """const method = document.querySelector('#update-method');
@@ -377,7 +387,7 @@ def command_editor(command):
     <div data-method="custom"><label>Container command
     <textarea id="custom-command" name="command" maxlength="4096" rows="4"
     placeholder="id &amp;&amp; hostname">{escape(draft)}</textarea></label>
-    <p>The exact command <code>update</code> runs Community Scripts.</p></div>
+    <p>The exact command <code>update</code> upgrades target packages with APT when available, then runs Community Scripts.</p></div>
     </div><script>{EDITOR_JS}</script>"""
 
 
@@ -522,8 +532,7 @@ cat > "$tmp/upgrade" <<'SCRIPT'
 set -eu
 cd /
 export DEBIAN_FRONTEND=noninteractive
-/usr/bin/apt-get -o APT::Update::Error-Mode=any update
-/usr/bin/apt-get -y upgrade
+''' + APT_RUN + '''
 SCRIPT
 echo 'updates ALL=(root) NOPASSWD: /usr/local/sbin/pve-center-upgrade ""' > "$tmp/rule"
 visudo -cf "$tmp/rule"
@@ -661,8 +670,8 @@ def guide():
 
     <article class="target" id="apt"><small>7 · Target LXC · Optional</small><h2>Authorize update commands</h2>
     <p>Set up the permissions for the methods you plan to use.</p>
-    <h3 id="community">Community Scripts · Application updates</h3>
-    <p>For containers with an executable <code>/usr/bin/update</code>, run this block once as root on the target. It creates the <code>pve-center-community</code> helper and a matching sudo rule for <code>updates</code>. Setup does not start an update.</p><p>The updater can download and run additional code as root. Only enable it for trusted installations. Skip this step if you already connect as root.</p>
+    <h3 id="community">Community Scripts · OS and application updates</h3>
+    <p>Reinstall this helper on existing targets to enable OS updates. For containers with an executable <code>/usr/bin/update</code>, run this block once as root on the target. It creates the <code>pve-center-community</code> helper and a matching sudo rule for <code>updates</code>. Setup does not start an update.</p><p>The updater can download and run additional code as root. Only enable it for trusted installations. Skip this step if you already connect as root.</p>
     <pre>{escape(setup_command(COMMUNITY_SETUP))}</pre>
     <h3 id="debian">Debian · System package updates</h3>
     <p>Run this block once as root on the target. It installs sudo if needed and lets <code>updates</code> run the specified helper as root without arguments. It replaces the <code>pve-center-upgrade</code> files in /usr/local/sbin and /etc/sudoers.d. Setup does not upgrade packages.</p>
@@ -680,7 +689,7 @@ def guide():
     <h2>Enable updates</h2><p>Choose an option under <strong>Edit → Update method</strong>. The dashboard fills in the command automatically.</p>
     <h3>Community Scripts</h3>
     <pre>update</pre>
-    <p>The dashboard sets <code>PHS_SILENT=1</code>. Some applications still require input. Check the first run and installed version before scheduling updates.</p>
+    <p>On targets with APT, package upgrades run first. If APT fails, the application update is skipped. The dashboard sets <code>PHS_SILENT=1</code>. Some applications still require input. Check the first run and installed version before scheduling updates.</p>
     <h3>Docker Compose or APT + Docker Compose</h3>
     <p>Choose the combined method to update packages and applications together. For independent schedules, create two services with the same CT ID.</p>
     <h3>APT · Debian package updates</h3>
