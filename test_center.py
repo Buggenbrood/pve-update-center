@@ -123,11 +123,27 @@ class CenterTest(unittest.TestCase):
             self.assertIn("known_hosts", html)
             self.assertIn('href="/new"', html)
 
+    def test_guide_one_liners(self):
+        import html
+        import re
+        import subprocess
+        blocks = re.findall(r"<pre\b[^>]*>(.*?)</pre>", c.guide(), re.S)
+        self.assertTrue(blocks)
+        for block in blocks:
+            command = html.unescape(block)
+            self.assertEqual(command.splitlines(), [command])
+            subprocess.run(["bash", "-n", "-c", command], check=True)
+        for script in (c.APT_SETUP, c.COMMUNITY_SETUP, c.DOCKER_SETUP):
+            command = c.setup_command(script)
+            self.assertTrue(command.endswith(" | sh"))
+            restored = subprocess.check_output(["bash", "-c", command[:-5]], text=True)
+            self.assertEqual(restored, script + "\n")
+
     def test_apt_guide(self):
         import subprocess
         import html
         page = c.page(self.db, "/guide")
-        self.assertIn(html.escape(c.APT_SETUP), page)
+        self.assertIn(html.escape(c.setup_command(c.APT_SETUP)), page)
         self.assertIn("sudo -n /usr/local/sbin/pve-center-upgrade", page)
         self.assertNotIn("apt-get", c.editor())
         subprocess.run(["sh", "-n"], input=c.APT_SETUP, text=True, check=True)
@@ -153,7 +169,7 @@ class CenterTest(unittest.TestCase):
     def test_community_scripts(self):
         import subprocess
         import html
-        self.assertIn(html.escape(c.COMMUNITY_SETUP), c.guide())
+        self.assertIn(html.escape(c.setup_command(c.COMMUNITY_SETUP)), c.guide())
         subprocess.run(["sh", "-n"], input=c.COMMUNITY_SETUP.split("\n", 1)[1],
                        text=True, check=True)
         for command in ("update --help", "apt-get update", "update && echo done"):
@@ -198,7 +214,7 @@ class CenterTest(unittest.TestCase):
         import subprocess
         import os
         import html
-        self.assertIn(html.escape(c.DOCKER_SETUP), c.guide())
+        self.assertIn(html.escape(c.setup_command(c.DOCKER_SETUP)), c.guide())
         helper = c.DOCKER_SETUP.split("<<'SCRIPT'\n")[1].split("\nSCRIPT")[0]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
