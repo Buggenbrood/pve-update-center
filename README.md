@@ -73,7 +73,7 @@ Use registry-backed images. A pinned digest stays pinned and a fixed version tag
 
 ### Cleanup policy
 
-Compose replaces changed containers. After a successful start, the helper checks image IDs from the project's previous running containers. It attempts to remove only dangling images with no remaining container references, without forcing removal or pruning parent images. It never runs a global prune or requests volume deletion.
+Compose replaces changed containers. After a successful start, the helper also removes previously exited containers when the same Compose service and replica number now runs a different image ID. This includes manually stopped older copies. Their writable layers are lost. One-off jobs and scaled-down replicas without a running replacement are excluded. The helper checks images from previously running containers and these obsolete copies. It attempts to remove only dangling images with no remaining container references, without forcing removal or pruning parent images. It never runs a global prune or requests volume deletion.
 
 To also remove containers for services deleted from a project definition, explicitly opt in for that project:
 

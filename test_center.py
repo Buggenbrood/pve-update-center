@@ -210,8 +210,20 @@ echo "$*" >> "$LOG"
 case "$*" in
   'compose config --services') printf 'web\\npaused\\n';;
   'compose ps --status running --services') echo web;;
-  'compose ps -q --status running') echo abc;;
-  inspect*) printf 'sha256:old\\nsha256:shared\\nsha256:tagged\\n';;
+  'compose ps -a -q web') echo abc;;
+  'compose ps -q --status running web') echo replacement;;
+  'container inspect'*old|'container inspect'*abc) echo exited;;
+  inspect*replacement) echo 'replacement sha256:new web 1 False running';;
+  inspect*) cat <<'END'
+abc sha256:old web 1 False running
+old sha256:old web 1 False exited
+other sha256:shared web 2 False running
+third sha256:tagged web 3 False running
+job sha256:old web 1 True exited
+scaled sha256:old web 4 False exited
+same sha256:new web 1 False exited
+END
+;;
   'image ls'*) printf 'sha256:old\\nsha256:shared\\nsha256:other\\n';;
   *ancestor=sha256:shared) echo container;;
   'compose up'*) exit "$FAIL";;
@@ -231,6 +243,8 @@ esac
                 self.assertIn("compose pull web\n", calls)
                 self.assertNotIn("paused", calls)
                 self.assertEqual("--remove-orphans" in calls, bool(mode))
+                removed = [line for line in calls.splitlines() if line.startswith("container rm")]
+                self.assertEqual(removed, [] if fail else ["container rm abc", "container rm old"])
                 removals = [line for line in calls.splitlines() if line.startswith("image rm")]
                 self.assertEqual(removals, [] if fail else ["image rm --no-prune sha256:old"])
 

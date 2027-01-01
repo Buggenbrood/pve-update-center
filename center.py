@@ -282,12 +282,38 @@ while IFS= read -r -u 3 line || [[ -n $line ]]; do
         echo "No running services. Skipping."
         continue
     fi
-    ids=$(docker compose ps -q --status running)
+    # Include earlier stopped replicas, but exclude one-off compose run jobs.
+    ids=$(docker compose ps -a -q "${services[@]}")
     [[ -n $ids ]] || exit 1
     mapfile -t containers <<< "$ids"
-    before=$(docker inspect --type container --format '{{.Image}}' "${containers[@]}" | sort -u)
+    format='{{.Id}} {{.Image}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "com.docker.compose.container-number"}} {{index .Config.Labels "com.docker.compose.oneoff"}} {{.State.Status}}'
+    before=$(docker inspect --type container --format "$format" "${containers[@]}")
     docker compose pull "${services[@]}"
     docker compose up -d --wait --wait-timeout 180 --no-deps --no-build "${options[@]}" "${services[@]}"
+    ids=$(docker compose ps -q --status running "${services[@]}")
+    [[ -n $ids ]] || exit 1
+    mapfile -t containers <<< "$ids"
+    after=$(docker inspect --type container --format "$format" "${containers[@]}")
+    images=()
+    while read -r id image service replica oneoff state; do
+        [[ ${oneoff,,} == false && $replica =~ ^[0-9]+$ ]] || continue
+        if [[ $state == running ]]; then
+            images+=("$image")
+        fi
+        if [[ $state == exited || $state == running ]]; then
+            while read -r current new_image name number job status; do
+                if [[ $status == running && ${job,,} == false && $service == "$name" &&
+                      $replica == "$number" && $id != "$current" && $image != "$new_image" ]]; then
+                    # Compose may already have removed it. Never force a restarted container.
+                    if [[ $(docker container inspect --format '{{.State.Status}}' "$id" 2>/dev/null) == exited ]]; then
+                        docker container rm "$id" || echo "Container retained: $id" >&2
+                    fi
+                    images+=("$image")
+                    break
+                fi
+            done <<< "$after"
+        fi
+    done <<< "$before"
     dangling=$(docker image ls --quiet --no-trunc --filter dangling=true)
     while IFS= read -r image; do
         if [[ $image == sha256:* ]] && grep -Fxq -- "$image" <<< "$dangling"; then
@@ -296,7 +322,7 @@ while IFS= read -r -u 3 line || [[ -n $line ]]; do
                 docker image rm --no-prune "$image" || echo "Image retained: $image" >&2
             fi
         fi
-    done <<< "$before"
+    done < <(printf '%s\n' "${images[@]}" | sort -u)
     ((count+=1))
 done 3< "$config" < /dev/null
 (( count > 0 )) || { echo "No running Compose projects found." >&2; exit 1; }
